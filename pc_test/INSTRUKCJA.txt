@@ -1,0 +1,19 @@
+VespaGuard - test detektora szerszenia na komputerze
+=====================================================
+To ten sam model i te same obliczenia co na ESP32 (wynik co ~1 s, alarm gdy szerszen w 3 z 5 okien).
+
+1. Zainstaluj Pythona 3.10+ (python.org, zaznacz "Add Python to PATH").
+2. W tym folderze otworz terminal (cmd) i wpisz:
+     pip install numpy scipy sounddevice
+3. Nasluch z mikrofonu:
+     python vespaguard_pc_test.py
+   Inny mikrofon:  python vespaguard_pc_test.py --list   potem   python vespaguard_pc_test.py --device NUMER
+4. Analiza pliku (bez mikrofonu, najczystszy test modelu):
+     python vespaguard_pc_test.py nagranie.wav
+   mp3/m4a dzialaja, jesli masz zainstalowany ffmpeg; inaczej przekonwertuj do wav.
+
+Wskazowki:
+- Wylacz redukcje szumow mikrofonu (Windows: Ustawienia dzwieku -> mikrofon -> Ulepszenia audio: wylaczone;
+  Discord/Teams/NVIDIA Broadcast tez wylacz). Redukcja szumow potrafi wyciac buczenie owada.
+- Sluchawki Bluetooth w trybie mikrofonu graja i nagrywaja w slabej jakosci - lepiej mikrofon przewodowy albo wbudowany w laptopa.
+- Nagranie puszczaj z innego urzadzenia (glosnik BT z basem), 20-50 cm od mikrofonu.

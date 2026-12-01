@@ -13,6 +13,11 @@ Wykrywanie szerszeni przy ulu: mikrofon + TinyML na XIAO ESP32-S3, alarm przez L
   - `monitor.py`: podgląd obu płytek naraz. Enter wysyła ręczny alarm.
   - `pobierz_sd.py`: ściąga CSV i nagrania z karty przez USB.
   - MAC płytek wpisz w `plytki.json` (szablon: `plytki.example.json`).
+- **Model ML (trening i testy):**
+  - `ml/hornet/`: trening modelu szerszenia (Python, scikit-learn); generuje `vespaguard_ul_szerszen/hornet_model.h`.
+  - `pc_test/`: ten sam model na PC – nasłuch z mikrofonu albo analiza pliku audio.
+  - `tools/parity.cpp`: sprawdza, że kod w C na płytce liczy to samo co Python.
+- **Dokumentacja:** `docs/model_ml.md` (dane, cechy, architektura, wyniki, ograniczenia), `docs/bilans_energii.md` (pobór prądu, akumulator, panel).
 
 ## 2. Jak odpalić
 - **Sprzęt:** 2× XIAO ESP32-S3 + Wio-SX1262 (kit, złącze B2B, antena 868 MHz).
@@ -36,11 +41,26 @@ arduino-cli upload  -p <port> --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi vespagua
 ```
 To samo dla `vespaguard_dom_demo`. Serial 115200, końcówka linii „New Line”.
 
+### Trening modelu (opcjonalnie)
+Gotowe wagi są już w `vespaguard_ul_szerszen/hornet_model.h`, więc trening jest potrzebny tylko do douczenia albo zmiany modelu. Potrzebne są Python 3.10+, Git i opcjonalnie ffmpeg (dla mp3).
+```
+pip install -r ml/requirements.txt
+cd ml/hornet
+python prepare_data.py          # pobiera nagrania szerszenia (DAFA) do data_raw/ i data_real/
+python train.py 3000            # dane treningowe (~10 min)
+python fit.py 64,32             # trening -> model.pkl
+python evalreal.py model.pkl    # test na nagraniu spoza treningu
+python export.py model.pkl ../../vespaguard_ul_szerszen/hornet_model.h
+```
+Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_test/vespaguard_pc_test.py` (opis w `pc_test/INSTRUKCJA.txt`).
+
 ## 3. Źródła
 - Seeed Wiki: XIAO ESP32S3 oraz kit XIAO ESP32S3 & Wio-SX1262 (pinout, piny LoRa).
 - RadioLib: github.com/jgromes/RadioLib
 - Adafruit ICS-43434 I2S MEMS Microphone (opis pinów).
 - Instrukcja backendu: `message.txt` od zespołu (adres backendu podaje się w `secrets.h` jako `BACKEND_URL`).
+- Nagrania szerszenia do treningu i testu modelu: github.com/Barrois/Detecteur-ESP32-Cam-Blob-Detector (projekt DAFA).
+- scikit-learn (`MLPClassifier`): scikit-learn.org. Pełna lista źródeł modelu i bilansu energii: `docs/`.
 
 ## 4. Co rozważaliśmy i dlaczego odpadło
 - **LLM na płytce:** za duży i niepotrzebny. Do dźwięku wystarcza mały MLP (TinyML).

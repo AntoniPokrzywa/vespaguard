@@ -12,3 +12,10 @@ __pycache__/
 szerszen_sd.csv
 .DS_Store
 plytki.json
+# model ML: dane generowane lokalnie (prepare_data.py, train.py, export.py)
+data_raw/
+data_real/
+ml/hornet/data.npz
+ml/hornet/test_dafa2.raw
+ml/hornet/test_dafa2_ref.txt
+parity

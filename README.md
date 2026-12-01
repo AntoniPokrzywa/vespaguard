@@ -81,7 +81,9 @@ LoRa (B2B, wewn.):   NSS=GPIO41, DIO1=39, RST=42, BUSY=40, RF-SW=38, SPI wspóln
 Przycisk:            na płytce Wio-SX1262, GPIO21 (wspólny z LED XIAO)
 Wolne:               D0, D1, D2, D7
 ```
-### **Druk obudowy:** nie mam parametrów, to pytanie do Lycz.
+### Druk obudowy
+Obudowa B (v2): korpus + pokrywka na jednej płycie 148 × 190 mm (X2D / H2C), plik `obudowa/VespaGuard_obudowy_v2_B.3mf`.
+Bambu Studio: Bambu ABS, Shrinkage XY 99,4%, Textured PEI, 4 ścianki, gyroid 15%, brim 5 mm, bez supportów, nie klikać Arrange. Szczegóły: `obudowa/README.md`.
 
 ### **Co robi węzeł przy ulu po włączeniu, krok po kroku:**
 1. Uruchamia Serial (115200) i czeka 2 s. Ustawia przycisk i pin CS karty SD.
@@ -114,4 +116,5 @@ Wolne:               D0, D1, D2, D7
 - `vespaguard_ul_demo/` – wersja zapasowa: alarm po głośności (próg dB) zamiast modelu.
 - `vespaguard_ul_tinyml/` – wcześniejszy test z modelem „klaśnięcie”.
 - `dzwieki_testowe/` – syntetyczne dźwięki (pszczoła, szerszeń, szum) i skrypt testu `playtest.py`.
+- `obudowa/` – model obudowy do druku 3D (3MF) i ustawienia druku.
 - `historia.txt` – pierwotny przewodnik montażu (uwaga: piny mikrofonu tam są nieaktualne, obowiązują D5/D6/D4).

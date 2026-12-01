@@ -1,0 +1,586 @@
+VespaGuard – składanie i testy sprzętu krok po kroku
+Nov 3, 2026 · instrukcja dla całego zespołu
+Zasada: najpierw testujemy każdy element osobno, dopiero potem łączymy. Jeśli coś nie działa po złożeniu wszystkiego naraz, nie wiadomo, który element jest winny.
+Oznaczenia: [do sprawdzenia] to rzeczy, które trzeba potwierdzić na naszych egzemplarzach (np. nadruk na module).
+Mapa kroków
+Krok
+Co
+Ile płytek
+Gotowe, gdy
+0
+Arduino IDE + zasady bezpieczeństwa
+–
+IDE widzi płytkę
+1
+XIAO sam: miganie diodą
+2
+obie płytki migają i piszą w Serial Monitor
+2
+LoRa: ping między dwoma zestawami
+2
+odbiornik pokazuje „ping” z RSSI
+3
+Mikrofon: poziom głośności
+1
+wykres reaguje na klaskanie
+4
+Mikrofon: FFT (jaka częstotliwość)
+1
+ton 440 Hz z telefonu daje ~440 Hz
+5
+Karta SD: zapis pliku
+1
+plik test.txt zapisany i odczytany
+6
+Mikrofon → SD: nagranie WAV
+1
+plik WAV da się odsłuchać na komputerze
+7
+Zasilanie bez XIAO: ogniwa, bezpiecznik, Waveshare, panel
+–
+na wyjściu 5 V jest 5 V
+8
+XIAO z zasilania Waveshare + pomiar prądu
+1
+płytka działa z baterii, mamy liczby do bilansu
+9
+Wszystko razem (mikrofon + SD + LoRa)
+2
+węzeł domowy dostaje podsumowania, na karcie są nagrania
+10
+Montaż w obudowie i test na zewnątrz
+2
+to samo co krok 9, ale w obudowie
+Podział na wtorek (propozycja): dwie osoby robią kroki 1–2 (LoRa), dwie kroki 3–6 (mikrofon i SD), jedna krok 7 (zasilanie). Potem wszyscy razem krok 8–9.
+Plan podłączeń (jeden dla całego projektu)
+Wio-SX1262 jest podłączony do XIAO złączem B2B pod spodem – nic do niego nie lutujemy. Używa jednak magistrali SPI (piny D8, D9, D10), więc karta SD dzieli z nim te same trzy piny i dostaje własny pin CS.
+Element
+Pin elementu
+Pin XIAO
+GPIO
+LoRa (B2B, nic nie łączymy)
+NSS / DIO1 / RESET / BUSY / RF-SW
+złącze B2B
+41 / 39 / 42 / 40 / 38
+LoRa – SPI (wspólne)
+SCK / MISO / MOSI
+D8 / D9 / D10
+7 / 8 / 9
+Mikrofon ICS-43434
+3V (VDD)
+3V3
+–
+
+GND
+GND
+–
+
+BCLK (SCK)
+D0
+1
+
+LRCL (WS)
+D1
+2
+
+DOUT (SD)
+D2
+3
+
+SEL (L/R)
+GND (kanał lewy)
+–
+Czytnik microSD
+VCC
+3V3 albo 5V – patrz krok 5
+–
+
+GND
+GND
+–
+
+SCK
+D8 (wspólny z LoRa)
+7
+
+MISO
+D9 (wspólny z LoRa)
+8
+
+MOSI
+D10 (wspólny z LoRa)
+9
+
+CS
+D3
+4
+Pomiar baterii (opcjonalnie)
+dzielnik 2 × 100 kΩ
+D4
+5
+Wolne
+–
+D5, D6, D7
+6, 43, 44
+Piny LoRa pochodzą z opisów zestawu w sklepie i forum Seeed; są takie same jak w konfiguracji Meshtastic dla tego zestawu.
+Krok 0. Przygotowanie
+Bezpieczeństwo (przeczytajcie wszyscy)
+• Nigdy nie nadawajcie LoRa bez podłączonej anteny LoRa (małe złącze U.FL na płytce Wio-SX1262). Nadawanie bez anteny może uszkodzić układ radiowy.
+• Ogniwa Samsung 35E nie mają zabezpieczenia. Zwarcie = bardzo duży prąd, gorące przewody, ryzyko pożaru. Zasady w kroku 7.
+• Podłączamy i odłączamy przewody przy odłączonym zasilaniu.
+• Multimetr w trybie pomiaru prądu to praktycznie zwarcie. Nigdy nie przykładajcie sond do baterii w trybie prądu.
+Arduino IDE
+1.  Zainstalujcie Arduino IDE 2.x.
+2.  File → Preferences → Additional boards manager URLs – dodajcie: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+3.  Tools → Board → Boards Manager – wyszukajcie esp32 (Espressif Systems) i zainstalujcie wersję 3.x.
+4.  Tools → Board – wybierzcie XIAO_ESP32S3.
+5.  Ustawienia w menu Tools:
+    ◦ USB CDC On Boot: Enabled (bez tego Serial Monitor nic nie pokaże),
+        ▪ PSRAM: OPI PSRAM.
+6.  Tools → Manage Libraries – zainstalujcie:
+    ◦ RadioLib (autor: jgromes),
+    ◦ arduinoFFT (autor: Enrique Condes), wersja 2.x. Biblioteki SD, SPI i ESP_I2S są już w pakiecie esp32.
+Gdy wgrywanie się nie udaje: przytrzymajcie przycisk B (BOOT) na XIAO, podłączcie kabel USB, puśćcie przycisk i wgrajcie ponownie. Po wgraniu naciśnijcie R (RESET).
+Krok 1. XIAO sam (obie płytki)
+Cel: sprawdzić, że płytka żyje i że IDE działa.
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_BUILTIN, OUTPUT);   // dioda użytkownika, GPIO21
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, LOW);   // na XIAO: LOW = dioda świeci
+  delay(500);
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(500);
+  Serial.println("VespaGuard: zyje");
+}
+Co powinno się stać: pomarańczowa dioda miga, a w Serial Monitor (115200) co sekundę pojawia się napis.
+Krok 2. LoRa: ping między dwoma zestawami
+Cel: sprawdzić, że oba moduły LoRa działają i się słyszą.
+Przygotowanie: do obu zestawów podłączcie antenę LoRa (868 MHz). Jedną płytkę oznaczcie „UL” (nadajnik), drugą „DOM” (odbiornik).
+Ten sam kod wgrywacie na obie płytki, zmieniając tylko jedną liczbę (NADAJNIK).
+#include <RadioLib.h>
+
+// Wio-SX1262 przez złącze B2B: NSS, DIO1, RESET, BUSY
+SX1262 radio = new Module(41, 39, 42, 40);
+
+#define NADAJNIK 1   // 1 = płytka "UL" (nadaje), 0 = płytka "DOM" (odbiera)
+
+volatile bool odebrano = false;
+void IRAM_ATTR przerwanie() { odebrano = true; }
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  SPI.begin(7, 8, 9);  // SCK, MISO, MOSI
+
+  // 868,1 MHz, pasmo 125 kHz, SF7, CR 4/5, sync word 0x12 (prywatny),
+  // moc 14 dBm, preambuła 8, napięcie TCXO 1,8 V
+  int stan = radio.begin(868.1, 125.0, 7, 5, 0x12, 14, 8, 1.8);
+  Serial.printf("LoRa start: %d (0 = OK)\n", stan);
+  if (stan != RADIOLIB_ERR_NONE) { while (true) delay(1000); }
+
+  radio.setDio2AsRfSwitch(true);
+  radio.setRfSwitchPins(38, RADIOLIB_NC);
+
+  if (!NADAJNIK) {
+    radio.setPacketReceivedAction(przerwanie);
+    radio.startReceive();
+    Serial.println("Czekam na wiadomosci...");
+  }
+}
+
+int licznik = 0;
+
+void loop() {
+  if (NADAJNIK) {
+    String wiad = "ping " + String(licznik++);
+    int stan = radio.transmit(wiad);
+    Serial.printf("Wyslano '%s' -> %d (0 = OK)\n", wiad.c_str(), stan);
+    delay(10000);   // co 10 s: ~0,5% czasu nadawania, w limicie 1%
+  } else if (odebrano) {
+    odebrano = false;
+    String wiad;
+    int stan = radio.readData(wiad);
+    if (stan == RADIOLIB_ERR_NONE) {
+      Serial.printf("Odebrano '%s'  RSSI %.1f dBm  SNR %.1f dB\n",
+                    wiad.c_str(), radio.getRSSI(), radio.getSNR());
+    }
+    radio.startReceive();
+  }
+}
+Co powinno się stać: na „UL” co 10 s Wyslano 'ping N' -> 0, na „DOM” Odebrano 'ping N' RSSI .... Na biurku RSSI będzie wysokie (np. −30 do −60 dBm); im dalej, tym niższe.
+Gdy nie działa:
+• LoRa start daje −2 (nie znaleziono układu): płytka Wio źle dosiedziona na złączu B2B albo złe piny. Dociśnijcie płytkę.
+• Start = 0, ale nic nie dochodzi: spróbujcie usunąć linię setRfSwitchPins(...) albo zmieńcie 1.8 na 1.6 w radio.begin. [do sprawdzenia]
+• Obie płytki muszą mieć identyczne parametry (częstotliwość, SF, pasmo, sync word).
+Zasady prawne (UE, 868 MHz): podpasmo 868,0–868,6 MHz ma limit 1% czasu nadawania i moc do 14 dBm. Nie zmieniajcie mocy powyżej 14 bez ustalenia z Antonim.
+Test zasięgu (opcjonalnie dziś): zostawcie „DOM” w sali, z „UL” idźcie korytarzem i na zewnątrz, notujcie RSSI i miejsce, w którym wiadomości przestają dochodzić.
+Krok 3. Mikrofon: poziom głośności
+Cel: sprawdzić podłączenie mikrofonu I2S.
+Najpierw sprawdźcie [do sprawdzenia]: jaki układ jest na module z Kamami i jak są opisane piny (ICS-43434: zwykle 3V, GND, BCLK, DOUT, LRCL, SEL). Jeśli opis jest inny, dopasujcie według nazw z tabeli.
+Połączenia (przewody F-F, XIAO odłączone od USB):
+• 3V → 3V3, GND → GND
+• BCLK → D0, LRCL → D1, DOUT → D2
+• SEL → GND
+#include <ESP_I2S.h>
+
+I2SClass i2s;
+int32_t bufor[1600];   // 0,1 s przy 16 kHz
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  i2s.setPins(D0, D1, -1, D2);   // BCLK, WS (LRCL), wyjście (brak), DOUT mikrofonu
+  if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_32BIT,
+                 I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
+    Serial.println("Blad I2S");
+    while (true) delay(1000);
+  }
+}
+
+void loop() {
+  size_t n = i2s.readBytes((char*)bufor, sizeof(bufor)) / 4;
+  double suma = 0;
+  int32_t maks = 0;
+  for (size_t i = 0; i < n; i++) {
+    int32_t s = bufor[i] >> 8;   // mikrofon daje 24 bity w słowie 32-bitowym
+    suma += (double)s * s;
+    if (abs(s) > maks) maks = abs(s);
+  }
+  Serial.printf("rms:%.0f maks:%d\n", sqrt(suma / n), maks);
+}
+Jak sprawdzić: otwórzcie Tools → Serial Plotter. W ciszy wykres jest niski, przy klaskaniu i mówieniu skacze w górę.
+Gdy nie działa:
+• same zera: sprawdźcie zasilanie 3V3 i GND, zamieńcie miejscami przewody BCLK i LRCL, albo w kodzie zmieńcie I2S_STD_SLOT_LEFT na I2S_STD_SLOT_RIGHT;
+• stała duża wartość bez reakcji: źle połączony DOUT albo SEL wisi w powietrzu (musi być do GND).
+Krok 4. Mikrofon: FFT (jaka częstotliwość dominuje)
+Cel: sprawdzić to, na czym będzie się opierać wykrywanie szerszenia – czy płytka poprawnie mierzy częstotliwość.
+Połączenia jak w kroku 3.
+#include <ESP_I2S.h>
+#include <arduinoFFT.h>
+
+const int N = 4096;            // 4096 próbek = 0,256 s
+const float FS = 16000;        // częstotliwość próbkowania
+int32_t surowe[N];
+float re[N], im[N];
+ArduinoFFT<float> FFT(re, im, N, FS);
+I2SClass i2s;
+
+float energiaPasma(float od, float doHz) {
+  float e = 0;
+  for (int k = od * N / FS; k <= doHz * N / FS; k++) e += re[k] * re[k];
+  return e;
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  i2s.setPins(D0, D1, -1, D2);
+  i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_32BIT,
+            I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT);
+}
+
+void loop() {
+  i2s.readBytes((char*)surowe, sizeof(surowe));
+  float srednia = 0;
+  for (int i = 0; i < N; i++) { re[i] = surowe[i] >> 8; srednia += re[i]; }
+  srednia /= N;
+  for (int i = 0; i < N; i++) { re[i] -= srednia; im[i] = 0; }
+
+  FFT.windowing(FFTWindow::Hann, FFTDirection::Forward);
+  FFT.compute(FFTDirection::Forward);
+  FFT.complexToMagnitude();
+
+  // częstotliwość dominująca w zakresie 50–1000 Hz
+  int kMax = 0; float mMax = 0;
+  for (int k = 50 * N / FS; k < 1000 * N / FS; k++) {
+    if (re[k] > mMax) { mMax = re[k]; kMax = k; }
+  }
+  Serial.printf("dominanta: %.1f Hz | szerszen 100-130 Hz: %.0f | pszczoly 200-260 Hz: %.0f\n",
+                kMax * FS / N, energiaPasma(100, 130), energiaPasma(200, 260));
+}
+Jak sprawdzić: w telefonie włączcie generator tonu (dowolna strona „online tone generator”) i puszczajcie kolejno 440 Hz, 230 Hz, 125 Hz. Wynik „dominanta” powinien być w okolicy zadanej częstotliwości (dokładność ok. 4 Hz).
+Uwaga: głośnik telefonu słabo gra poniżej ~200 Hz, więc 125 Hz może wyjść słabo albo jako harmoniczna 250 Hz. To problem głośnika, nie płytki. Do testów szerszenia potrzebny będzie większy głośnik.
+Krok 5. Karta SD: zapis pliku
+Cel: sprawdzić czytnik karty.
+Najpierw:
+• Karta sformatowana jako FAT32 (karty do 32 GB zwykle są tak sformatowane fabrycznie).
+• Zasilanie czytnika [do sprawdzenia]: obejrzyjcie moduł. Jeśli ma mały układ z trzema nóżkami (stabilizator, np. AMS1117) i pin opisany VCC, zasilajcie go z 5V XIAO. Jeśli pin jest opisany 3V3 i nie ma stabilizatora, zasilajcie z 3V3.
+Połączenia: VCC → 3V3 lub 5V (patrz wyżej), GND → GND, SCK → D8, MISO → D9, MOSI → D10, CS → D3.
+#include <SPI.h>
+#include <SD.h>
+
+const int SD_CS = D3;
+const int LORA_NSS = 41;
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+
+  // LoRa siedzi na tej samej magistrali SPI: trzymamy jego CS w stanie wysokim,
+  // żeby nie przeszkadzał karcie
+  pinMode(LORA_NSS, OUTPUT);
+  digitalWrite(LORA_NSS, HIGH);
+
+  SPI.begin(D8, D9, D10);
+  if (!SD.begin(SD_CS, SPI, 4000000)) {
+    Serial.println("Brak karty albo zle polaczenie");
+    while (true) delay(1000);
+  }
+  Serial.printf("Karta: %llu MB\n", SD.cardSize() / (1024 * 1024));
+
+  File f = SD.open("/test.txt", FILE_WRITE);
+  f.println("VespaGuard test zapisu");
+  f.close();
+
+  f = SD.open("/test.txt");
+  while (f.available()) Serial.write(f.read());
+  f.close();
+}
+
+void loop() {}
+Co powinno się stać: w Serial Monitor rozmiar karty i tekst „VespaGuard test zapisu”.
+Gdy nie działa: sprawdźcie zasilanie czytnika (patrz wyżej), pomylone MISO/MOSI, spróbujcie innej karty, zmniejszcie prędkość z 4000000 na 1000000.
+Krok 6. Mikrofon → karta: nagranie WAV
+Cel: nagrać 10 sekund i odsłuchać na komputerze. To ten sam mechanizm, którym będziemy zbierać 7 dni nagrań przy ulu.
+Połączenia: mikrofon jak w kroku 3 + karta jak w kroku 5.
+#include <ESP_I2S.h>
+#include <SPI.h>
+#include <SD.h>
+
+const int SD_CS = D3, LORA_NSS = 41;
+const uint32_t FS = 16000, SEKUNDY = 10;
+const int WZMOCNIENIE = 6;   // za cicho -> zmniejsz (np. 4); przester -> zwiększ (np. 8)
+
+I2SClass i2s;
+int32_t surowe[1600];
+int16_t pcm[1600];
+
+void zapiszNaglowekWav(File &f, uint32_t bajtyDanych) {
+  uint32_t u32; uint16_t u16;
+  f.seek(0);
+  f.write((const uint8_t*)"RIFF", 4); u32 = 36 + bajtyDanych; f.write((uint8_t*)&u32, 4);
+  f.write((const uint8_t*)"WAVEfmt ", 8); u32 = 16; f.write((uint8_t*)&u32, 4);
+  u16 = 1; f.write((uint8_t*)&u16, 2);            // PCM
+  u16 = 1; f.write((uint8_t*)&u16, 2);            // mono
+  u32 = FS; f.write((uint8_t*)&u32, 4);
+  u32 = FS * 2; f.write((uint8_t*)&u32, 4);       // bajty na sekundę
+  u16 = 2; f.write((uint8_t*)&u16, 2);
+  u16 = 16; f.write((uint8_t*)&u16, 2);           // 16 bitów
+  f.write((const uint8_t*)"data", 4); u32 = bajtyDanych; f.write((uint8_t*)&u32, 4);
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  pinMode(LORA_NSS, OUTPUT); digitalWrite(LORA_NSS, HIGH);
+  SPI.begin(D8, D9, D10);
+  if (!SD.begin(SD_CS, SPI, 4000000)) { Serial.println("Brak karty"); while (true) delay(1000); }
+
+  i2s.setPins(D0, D1, -1, D2);
+  i2s.begin(I2S_MODE_STD, FS, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT);
+
+  File f = SD.open("/nagranie.wav", FILE_WRITE);
+  zapiszNaglowekWav(f, 0);
+  uint32_t bajty = 0;
+  Serial.println("Nagrywam 10 s...");
+  for (uint32_t i = 0; i < SEKUNDY * 10; i++) {      // 10 paczek po 0,1 s na sekundę
+    size_t n = i2s.readBytes((char*)surowe, sizeof(surowe)) / 4;
+    for (size_t j = 0; j < n; j++) {
+      int32_t s = (surowe[j] >> 8) >> WZMOCNIENIE;    // 24 bity -> ok. 16 bitów
+      pcm[j] = constrain(s, -32768, 32767);
+    }
+    f.write((uint8_t*)pcm, n * 2);
+    bajty += n * 2;
+  }
+  zapiszNaglowekWav(f, bajty);
+  f.close();
+  Serial.println("Gotowe: /nagranie.wav");
+}
+
+void loop() {}
+Jak sprawdzić: włóżcie kartę do komputera i odtwórzcie nagranie.wav (np. w Audacity – tam zobaczycie też spektrogram). Mówcie i klaszcie w trakcie nagrania.
+Ile miejsca: 16 kHz × 16 bitów = 32 kB/s ≈ 115 MB na godzinę ≈ 19 GB na 7 dni.
+Krok 7. Zasilanie bez XIAO
+Cel: złożyć tor zasilania i sprawdzić napięcia, zanim cokolwiek do niego podłączymy.
+Tor: panel 18 V → Waveshare Solar Power Manager ← bezpiecznik ← koszyk 18650 (równolegle), wyjście 5 V → XIAO.
+7.1. Sprawdźcie moduł Waveshare
+• Nadruk / naklejka: model 16120 („Solar Power Manager”), a nie wersja (D). [do sprawdzenia]
+• Przełącznik MPPT SET (na spodzie płytki): ustawcie na 18 V – taką nominalną mamy na panelu. Fabrycznie jest 6 V, co przy panelu 18 V daje słabe ładowanie.
+• Do uchwytu na ogniwo 14500 na płytce nic nie wkładamy – bateria idzie przez złącze PH2.0.
+7.2. Ogniwa (najważniejsze dla bezpieczeństwa)
+1.  Zmierzcie multimetrem napięcie każdego ogniwa osobno (zakres DC V). Zapiszcie.
+2.  Przed włożeniem do koszyka równoległego różnica między ogniwami najwyżej ok. 0,05 V. Przy większej różnicy ogniwa po włożeniu ładują się nawzajem dużym prądem. Wyrównajcie je (naładujcie osobno) przed złożeniem.
+3.  Ogniwa wkładamy zgodnie z oznaczeniami +/− w koszyku. Zmierzcie napięcie na przewodach koszyka.
+4.  Bezpiecznik: na plusie, jak najbliżej koszyka, samochodowy płaski bezpiecznik w gnieździe, np. 3–5 A. Chroni przed pożarem przy zwarciu przewodów (ogniwa nie mają własnego zabezpieczenia).
+5.  Wszystkie odsłonięte połączenia zaizolujcie (taśma, koszulki termokurczliwe).
+7.3. Podłączenie baterii do Waveshare
+1.  Sprawdźcie polaryzację wtyczki PH2.0 multimetrem przed włożeniem. Kupne przewody JST często mają odwrotnie kolory. Porównajcie z oznaczeniem + / − przy gnieździe BAT na płytce.
+2.  Podłączcie baterię. Jeśli zapali się dioda Battery Warning, natychmiast odłączcie – polaryzacja jest odwrotna.
+3.  Włączcie przełącznik baterii na płytce. Jeśli wyjście 5 V nie ruszy, naciśnijcie przycisk BOOT na module.
+4.  Zmierzcie napięcie na pinach 5V i 3V3 złącza goldpin. Powinno być ok. 5,0 V i 3,3 V.
+7.4. Panel
+1.  Najpierw zmierzcie napięcie panelu bez obciążenia w słońcu lub pod lampą. Panel „18 V” daje zwykle ok. 21–22 V bez obciążenia; moduł przyjmuje do 24 V.
+2.  Podłączcie panel do wejścia SOLAR IN (gniazdo DC albo złącze śrubowe), pilnując polaryzacji. Dioda Solar Warning = odwrotna polaryzacja.
+3.  Przy słońcu powinna zapalić się dioda ładowania.
+Krok 8. XIAO z zasilania Waveshare + pomiar prądu
+Podłączenie (wybierzcie jedno):
+• Najprościej: kabel USB z gniazda USB OUT na Waveshare do USB-C na XIAO.
+• Docelowo (w obudowie): pin 5V Waveshare → pin 5V na XIAO, GND → GND.
+Uwaga: gdy XIAO jest zasilane z pinu 5V, nie podłączajcie jednocześnie kabla USB z komputera. Do programowania odłączcie zasilanie z Waveshare.
+Pomiar prądu (do bilansu energii):
+1.  Multimetr na zakres prądu DC (gniazdo mA albo 10 A – zacznijcie od 10 A).
+2.  Wpięcie szeregowo w plus baterii (między bezpiecznikiem a Waveshare). Wtedy mierzymy to, co naprawdę ucieka z ogniw, łącznie ze stratami modułu.
+3.  Zmierzcie i wpiszcie do tabeli:
+Stan
+Prąd z baterii [mA]
+Waveshare sam (bez XIAO)
+
+XIAO + mikrofon, ciągły nasłuch (kod z kroku 4)
+
++ nagrywanie na kartę (kod z kroku 6)
+
+moment nadawania LoRa (będzie krótki skok)
+
+Te liczby zastąpią szacunki z bilansu energii (ok. 1 Ah na dobę przy pełnym nasłuchu).
+Opcjonalnie – pomiar napięcia baterii przez XIAO: dzielnik z dwóch rezystorów 100 kΩ (plus baterii → 100 kΩ → D4 → 100 kΩ → GND). Napięcie na D4 = połowa napięcia baterii. Odczyt: analogReadMilliVolts(D4) * 2.
+Krok 9. Wszystko razem
+Cel: węzeł przy ulu nagrywa dźwięk na kartę, liczy FFT i co minutę wysyła podsumowanie przez LoRa. Węzeł domowy odbiera (kod odbiornika z kroku 2, NADAJNIK 0).
+Połączenia: mikrofon (krok 3) + karta (krok 5) + LoRa (B2B) na jednej płytce.
+#include <RadioLib.h>
+#include <ESP_I2S.h>
+#include <SPI.h>
+#include <SD.h>
+#include <arduinoFFT.h>
+
+// --- piny ---
+const int SD_CS = D3;
+SX1262 radio = new Module(41, 39, 42, 40);
+
+// --- dźwięk ---
+const float FS = 16000;
+const int N = 4096;              // jedno okno FFT = 0,256 s
+int32_t surowe[N];
+int16_t pcm[N];
+float re[N], im[N];
+ArduinoFFT<float> FFT(re, im, N, FS);
+I2SClass i2s;
+const int WZMOCNIENIE = 6;
+
+// --- plik WAV (nowy co 10 min) ---
+File plik;
+uint32_t bajtyWPliku = 0, nrPliku = 0, startPliku = 0;
+
+// --- statystyki do podsumowania ---
+uint32_t okna = 0;
+float sumaRms = 0, sumaDominanty = 0, sumaSzerszen = 0, sumaPszczoly = 0;
+uint32_t ostatniaWysylka = 0;
+
+void naglowekWav(File &f, uint32_t b) {
+  uint32_t u32; uint16_t u16; f.seek(0);
+  f.write((const uint8_t*)"RIFF", 4); u32 = 36 + b; f.write((uint8_t*)&u32, 4);
+  f.write((const uint8_t*)"WAVEfmt ", 8); u32 = 16; f.write((uint8_t*)&u32, 4);
+  u16 = 1; f.write((uint8_t*)&u16, 2); u16 = 1; f.write((uint8_t*)&u16, 2);
+  u32 = 16000; f.write((uint8_t*)&u32, 4); u32 = 32000; f.write((uint8_t*)&u32, 4);
+  u16 = 2; f.write((uint8_t*)&u16, 2); u16 = 16; f.write((uint8_t*)&u16, 2);
+  f.write((const uint8_t*)"data", 4); u32 = b; f.write((uint8_t*)&u32, 4);
+}
+
+void nowyPlik() {
+  if (plik) { naglowekWav(plik, bajtyWPliku); plik.close(); }
+  char nazwa[32];
+  snprintf(nazwa, sizeof(nazwa), "/rec_%05lu.wav", (unsigned long)nrPliku++);
+  plik = SD.open(nazwa, FILE_WRITE);
+  naglowekWav(plik, 0);
+  bajtyWPliku = 0;
+  startPliku = millis();
+}
+
+float energiaPasma(float od, float doHz) {
+  float e = 0;
+  for (int k = od * N / FS; k <= doHz * N / FS; k++) e += re[k] * re[k];
+  return e;
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  SPI.begin(7, 8, 9);
+
+  int st = radio.begin(868.1, 125.0, 7, 5, 0x12, 14, 8, 1.8);
+  Serial.printf("LoRa: %d\n", st);
+  radio.setDio2AsRfSwitch(true);
+  radio.setRfSwitchPins(38, RADIOLIB_NC);
+
+  if (!SD.begin(SD_CS, SPI, 4000000)) Serial.println("Brak karty!");
+  nowyPlik();
+
+  i2s.setPins(D0, D1, -1, D2);
+  i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT);
+}
+
+void loop() {
+  // 1) czytamy okno dźwięku
+  i2s.readBytes((char*)surowe, sizeof(surowe));
+
+  // 2) zapis na kartę
+  for (int i = 0; i < N; i++) {
+    int32_t s = (surowe[i] >> 8) >> WZMOCNIENIE;
+    pcm[i] = constrain(s, -32768, 32767);
+  }
+  if (plik) { plik.write((uint8_t*)pcm, N * 2); bajtyWPliku += N * 2; }
+  if (millis() - startPliku > 10UL * 60 * 1000) nowyPlik();   // nowy plik co 10 min
+
+  // 3) FFT i proste cechy
+  float srednia = 0, rms = 0;
+  for (int i = 0; i < N; i++) { re[i] = surowe[i] >> 8; srednia += re[i]; }
+  srednia /= N;
+  for (int i = 0; i < N; i++) { re[i] -= srednia; im[i] = 0; rms += re[i] * re[i]; }
+  rms = sqrt(rms / N);
+  FFT.windowing(FFTWindow::Hann, FFTDirection::Forward);
+  FFT.compute(FFTDirection::Forward);
+  FFT.complexToMagnitude();
+  int kMax = 0; float mMax = 0;
+  for (int k = 50 * N / FS; k < 1000 * N / FS; k++) if (re[k] > mMax) { mMax = re[k]; kMax = k; }
+
+  okna++;
+  sumaRms += rms;
+  sumaDominanty += kMax * FS / N;
+  sumaSzerszen += energiaPasma(100, 130);
+  sumaPszczoly += energiaPasma(200, 260);
+
+  // 4) co 60 s podsumowanie przez LoRa
+  if (millis() - ostatniaWysylka > 60000) {
+    ostatniaWysylka = millis();
+    plik.flush();   // zapisz bufor na kartę
+    char wiad[96];
+    snprintf(wiad, sizeof(wiad), "rms=%.0f f=%.0f sz/psz=%.2f plik=%lu",
+             sumaRms / okna, sumaDominanty / okna,
+             sumaSzerszen / (sumaPszczoly + 1), (unsigned long)(nrPliku - 1));
+    int st = radio.transmit(wiad);
+    Serial.printf("%s -> %d\n", wiad, st);
+    okna = 0; sumaRms = sumaDominanty = sumaSzerszen = sumaPszczoly = 0;
+  }
+}
+Co powinno się stać:
+• na węźle domowym co minutę wiadomość w stylu rms=1234 f=245 sz/psz=0.31 plik=0;
+• na karcie co 10 minut nowy plik rec_XXXXX.wav.
+Uwagi:
+• To szkielet do testu sprzętu, nie docelowy detektor. Wskaźnik sz/psz (energia 100–130 Hz do 200–260 Hz) to tylko podgląd; progi i pasma dobierzemy na danych Halla.
+• Zapis na kartę trwa chwilę, więc między oknami mogą ginąć pojedyncze milisekundy dźwięku. Do testów to nie problem; w wersji docelowej przeniesiemy zapis na drugi rdzeń.
+• Przed wyjęciem karty odłączcie zasilanie (ostatni plik może mieć nieuzupełniony nagłówek – Audacity i tak go otworzy jako surowe dane).
+Krok 10. Obudowa i test na zewnątrz
+1.  Mikrofon: port akustyczny (otwór Ø 1 mm) dokładnie nad kanałem w obudowie, między nimi pianka, na zewnątrz membrana. Po montażu powtórzcie krok 4 (FFT z tonem z telefonu) w obudowie i bez niej i zapiszcie różnicę – to będzie potrzebne do modelu.
+2.  Antena LoRa: jak najdalej od ogniw i metalu, najlepiej pionowo.
+3.  Złącze magnetyczne (pogo): do wejścia ładowania modułu Waveshare (USB IN). Sprawdźcie polaryzację multimetrem przed wklejeniem.
+4.  Uszczelnienie: pianka EPDM i sznur silikonowy na pokrywach. Uwaga od Apisense: największe problemy w terenie to deszcz, wysokie temperatury i zalepianie propolisem.
+5.  Test na zewnątrz: krok 9 przez kilka godzin, węzeł domowy w budynku. Sprawdźcie, czy podsumowania dochodzą, czy na karcie są pliki i jak spada napięcie baterii.
+Lista zakupów / do przyniesienia
+• multimetr (najważniejsze), ściągacz izolacji, obcinaczki, lutownica i cyna, taśma izolacyjna, koszulki termokurczliwe;
+• płytka stykowa i przewody F-F / M-F;
+• karta microSD 32 GB (FAT32) + czytnik do komputera;
+• bezpiecznik samochodowy 3–5 A + gniazdo na przewód;
+• 2 rezystory 100 kΩ (pomiar baterii, opcjonalnie);
+• telefon z generatorem tonu, ewentualnie większy głośnik.

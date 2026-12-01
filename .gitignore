@@ -1,0 +1,14 @@
+# dane dostępowe
+secrets.h
+# kompilacja / środowisko
+build/
+.venv/
+__pycache__/
+*.bin
+# dane z testów i nagrania (prywatne)
+*.wav
+!dzwieki_testowe/*.wav
+*.log
+szerszen_sd.csv
+.DS_Store
+plytki.json

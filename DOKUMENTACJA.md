@@ -20,6 +20,8 @@ Dokument ma pozwolić osobie spoza zespołu odtworzyć projekt: zbudować sprzę
  └──────────────────────────────────────────────────────┘            └──────────────────────────────────────┘
 ```
 
+Backend (Cloudflare Workers + D1) przechowuje ule i zdarzenia, a aplikacja mobilna (Expo) je pokazuje.
+
 - **UL** nie ma internetu, ma tylko radio LoRa. Zasięg to kilka km w linii widzenia, a pobór prądu jest mały.
 - **DOM** jest bramką: odbiera ramki LoRa i przez Wi-Fi rozmawia z Telegramem oraz backendem.
 - Oba węzły korzystają z tego samego protokołu ramek ([`protocol.h`](vespaguard_ul_szerszen/protocol.h)) i tej samej konfiguracji radia ([`lora_radio.h`](vespaguard_ul_szerszen/lora_radio.h)). **Oba pliki muszą być identyczne w obu szkicach.**
@@ -56,7 +58,11 @@ Wolne piny:          D0, D1, D2, D7
 - Pierwotny przewodnik montażu [`historia.txt`](historia.txt) podaje dla mikrofonu D0/D1/D2. **To nieaktualne.** Obowiązuje rozpiska powyżej.
 - DOM to sam zestaw XIAO + Wio-SX1262 z anteną, bez dodatkowych elementów.
 
-### 2.3 Obudowa
+### 2.3 Zasilanie
+
+Szacunkowy bilans energii węzła przy ulu (ok. 5,9 Wh na dobę, akumulator i panel 10 W, obliczenia z kart katalogowych) jest w [`docs/bilans_energii.md`](docs/bilans_energii.md), autor: Jakub Żak.
+
+### 2.4 Obudowa
 
 Obudowa „B” v2 składa się z korpusu i pokrywki, ułożonych na jednej płycie 148 × 190 mm. Model jest w pliku [`obudowa/VespaGuard_obudowy_v2_B.3mf`](obudowa/VespaGuard_obudowy_v2_B.3mf).
 
@@ -98,7 +104,8 @@ arduino-cli lib install RadioLib@7.8.1 ArduinoJson@7.4.3
   - `WIFI_SSID` i `WIFI_PASSWORD`. **Sieć musi być w paśmie 2,4 GHz.** Hotspot iPhone'a wymaga opcji „Maksymalna zgodność”.
   - `TG_BOT_TOKEN`: token bota od @BotFather.
   - `TG_CHAT_ID`: id czatu, na który idą powiadomienia.
-  - `BACKEND_URL`: adres backendu, bez ukośnika na końcu.
+  - `BACKEND_URL`: adres backendu, bez ukośnika na końcu. Aktualny adres jest w [`app/worker/API.md`](app/worker/API.md) (Cloudflare Workers).
+
 
   Plik `secrets.h` jest w `.gitignore` i nie trafia do repozytorium.
 - **UL:** `NODE_ID` w [L26](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L26). Każdy ul musi mieć inny numer. W backendzie numer staje się ID ula `VG-%04u`, np. 1 → `VG-0001`.
@@ -134,6 +141,14 @@ Port szeregowy działa z prędkością 115200 baud, a komendy trzeba kończyć z
    - przychodzi ACK;
    - na Telegramie pojawia się wiadomość „ALARM #n: szerszeń przy ulu VG-0001!”.
 5. **Dane z karty:** `python pobierz_sd.py` zapisuje CSV i nagrania WAV w `~/Desktop/vespaguard_sd/`.
+
+### 3.5 Model ML, aplikacja i backend
+
+- **Trening modelu** od nowa albo douczenie na nowych nagraniach: [`ml/hornet/README.md`](ml/hornet/README.md). Wymagania są w [`ml/requirements.txt`](ml/requirements.txt). Wynikiem jest nowy `vespaguard_ul_szerszen/hornet_model.h`.
+- **Test modelu na PC** (mikrofon albo plik audio): [`pc_test/INSTRUKCJA.txt`](pc_test/INSTRUKCJA.txt).
+- **Zgodność obliczeń C z Pythonem:** [`tools/parity.cpp`](tools/parity.cpp), opis w [`docs/model_ml.md`](docs/model_ml.md).
+- **Backend** (Cloudflare Workers + baza D1): [`app/worker/`](app/worker/), API w [`app/worker/API.md`](app/worker/API.md).
+- **Aplikacja mobilna** (Expo / React Native): [`app/mobile/`](app/mobile/). Adres API ustawia się w `.env`, szablon jest w `.env.example`.
 
 ---
 
@@ -195,7 +210,7 @@ Port szeregowy działa z prędkością 115200 baud, a komendy trzeba kończyć z
   - zmienność głośności.
 - Klasyfikator: sieć MLP 64-64-32-3 z ReLU i softmax ([`mlp` L81–L90](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h#L81-L90)). Daje 3 klasy: inne / pszczoła / szerszeń.
   - Wagi są w [`hornet_model.h`](vespaguard_ul_szerszen/hornet_model.h), ok. 6,3 tys. parametrów typu float.
-  - Plik wygenerował skrypt treningowy w Pythonie (`train/feat.py`, `export.py`). **Tego skryptu nie ma jeszcze w repozytorium, patrz [7](#7-ograniczenia-i-dalsze-kroki).**
+  - Plik generuje skrypt treningowy [`ml/hornet/export.py`](ml/hornet/export.py) na podstawie modelu wytrenowanego w scikit-learn. Cały proces opisują [4.6](#46-model-ml--trening) i [`docs/model_ml.md`](docs/model_ml.md).
 - Obliczenia na ESP32-S3 trwają ok. 13 ms na każdą sekundę dźwięku.
 - Kod nie korzysta z żadnych bibliotek ML i liczy dokładnie to samo co skrypt treningowy.
 
@@ -242,7 +257,7 @@ Progi są w [L33–L34](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespa
   - `alert:true` od razu po alarmie, ponawiany do skutku;
   - `alert:false` po 10 min ciszy;
   - przy 404 ponowna rejestracja i jedna ponowna próba, bo backend może stracić dane po restarcie ([`bSend` L244–L275](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L244-L275));
-  - osobne zadanie z timeoutem 60 s, bo darmowy hosting usypia serwer, a obudzenie trwa 30–60 s ([`backendTask` L278–L315](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L278-L315)).
+  - osobne zadanie z timeoutem 60 s, żeby wolna odpowiedź serwera nie blokowała Telegrama (pierwsza wersja backendu na darmowym hostingu usypiała się i budziła 30–60 s) ([`backendTask` L278–L315](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L278-L315)).
 - **Komenda testowa `sim alarm`:** udaje alarm bez radia, żeby sprawdzić sam Telegram. Nie trafia do backendu.
 
 ### 4.5 Narzędzia na PC
@@ -252,6 +267,37 @@ Progi są w [L33–L34](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespa
 | [`monitor.py`](monitor.py) | podgląd obu płytek w jednym oknie, kolory, automatyczne ponowne łączenie po resecie, Enter = ręczny alarm |
 | [`pobierz_sd.py`](pobierz_sd.py) | pobranie CSV i nagrań z karty SD przez USB |
 | [`dzwieki_testowe/`](dzwieki_testowe/) | syntetyczne dźwięki (pszczoła ok. 235 Hz, szerszeń ok. 110 Hz, szum) z generatorem `gen.py` i testem `playtest.py` |
+
+### 4.6 Model ML – trening
+
+Autor: Jakub Żak (magyar). Pełny opis danych, cech, architektury, wyników i ograniczeń: [`docs/model_ml.md`](docs/model_ml.md).
+
+- **Dane:**
+  - syntetyczne sceny ([`ml/hornet/gen.py`](ml/hornet/gen.py)): szerszeń z f0 95–150 Hz, pszczoły z f0 180–290 Hz, kilkanaście rodzajów tła;
+  - symulacja odtwarzania z głośnika, pogłosu pokoju i mikrofonu ESP32;
+  - prawdziwe nagrania szerszenia z projektu DAFA.
+- **Cechy:** [`ml/hornet/feat.py`](ml/hornet/feat.py) liczy dokładnie to samo co `hornet_detector.h` na płytce.
+- **Trening:** MLP 64-64-32-3 w scikit-learn ([`train.py`](ml/hornet/train.py), [`fit.py`](ml/hornet/fit.py)).
+- **Testy:**
+  - na prawdziwym nagraniu spoza treningu ([`evalreal.py`](ml/hornet/evalreal.py));
+  - fałszywe alarmy na długich nagraniach „nie-szerszeń” ([`evalneg.py`](ml/hornet/evalneg.py)).
+- **Eksport:** [`export.py`](ml/hornet/export.py) zapisuje wagi do `hornet_model.h` i tworzy wektor testowy.
+- **Zgodność:** [`tools/parity.cpp`](tools/parity.cpp) sprawdza, że kod C na płytce daje te same wyniki co Python.
+- **Test bez płytki:** [`pc_test/`](pc_test/) uruchamia ten sam model na PC, z mikrofonu albo z pliku.
+
+### 4.7 Backend i aplikacja mobilna
+
+Autor: Antoni Pokrzywa.
+
+- **Backend** ([`app/worker/`](app/worker/)):
+  - Cloudflare Workers + baza D1, schemat w [`migrations/`](app/worker/migrations/), logika w [`src/index.js`](app/worker/src/index.js);
+  - endpointy dla węzłów (rejestracja, heartbeat, zdarzenia) są otwarte i bez sekretów;
+  - odczyt i edycja uli oraz potwierdzanie alarmów wymagają zalogowania;
+  - opis API: [`app/worker/API.md`](app/worker/API.md).
+- **Węzeł domowy** jest klientem tego API, patrz [4.4](#44-węzeł-domowy--vespaguard_dom_demoino). Backend uznaje ul za offline po 10 min bez danych, więc DOM wysyła heartbeat co 5 min.
+- **Aplikacja mobilna** ([`app/mobile/`](app/mobile/)):
+  - Expo / React Native: lista uli ze statusem, baterią i sygnałem oraz dziennik wykryć;
+  - odświeżanie co 5 s ([`App.js`](app/mobile/App.js), klient API w [`api.js`](app/mobile/api.js)).
 
 ---
 
@@ -285,11 +331,17 @@ Zasięgu w terenie nie mierzyliśmy. Docelowa odległość to ok. 5 km w linii w
 | Wiązanie płytek po numerze portu USB w narzędziach | Numery portów zmieniają się po każdym podłączeniu, więc płytki są rozpoznawane po adresie MAC. |
 | Weryfikacja certyfikatu HTTPS | Na razie `setInsecure()` (MVP). Do zrobienia: pakiet certyfikatów głównych. |
 
+Rozwiązania rozważane w części ML są opisane szerzej w [`docs/model_ml.md`](docs/model_ml.md#rozważane-rozwiązania-które-odpadły). Są tam m.in.:
+- przesyłanie dźwięku przez LoRa;
+- CNN w TensorFlow Lite / Edge Impulse;
+- publiczne zbiory nagrań z ula;
+- ocena stanu rodziny (autoenkoder).
+
 ---
 
 ## 7. Ograniczenia i dalsze kroki
 
-- **Skrypt treningowy modelu** (`train/`: przygotowanie danych, `feat.py`, `export.py`) trzeba dodać do repozytorium. Bez niego nie da się odtworzyć `hornet_model.h`.
+- **Model** był uczony na jednym prawdziwym nagraniu szerszenia i danych syntetycznych. Szczegóły i plan douczenia: [`docs/model_ml.md`](docs/model_ml.md#ograniczenia).
 - **Model był testowany na nagraniach z głośnika,** nie na prawdziwych szerszeniach przy ulu. Nagrania WAV zapisywane przy alarmach posłużą do douczenia modelu.
 - **Bateria:** odczyt jest na sztywno (3800 mV, [L200](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L200)). Brakuje pomiaru napięcia i trybów oszczędzania energii.
 - **Czas:** brak zegara czasu rzeczywistego w UL, więc CSV ma czas od włączenia.
@@ -305,12 +357,11 @@ Zasięgu w terenie nie mierzyliśmy. Docelowa odległość to ok. 5 km w linii w
 | Osoba | Wkład |
 |---|---|
 | tabaluuga | Uruchomienie i diagnostyka sprzętu UL (mikrofon, karta SD, przycisk). Integracja firmware UL: model szerszenia, alarm LoRa z ACK, zapis CSV i nagrań WAV, pobieranie przez USB. Zmiany w DOM: Telegram w osobnym zadaniu, bramka do backendu z ID uli. Narzędzia `monitor.py` i `pobierz_sd.py`, testy całości, repozytorium. |
-| magyar | *(do uzupełnienia)* kod docelowy UL |
+| Jakub Żak (magyar) | Model ML szerszenia: dane syntetyczne i prawdziwe, cechy, trening MLP, testy, eksport do C, test zgodności C vs Python, test na PC ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/)). Detektor `hornet_detector.h` i pierwotny szkic UL z modelem. Dokumentacja [`docs/model_ml.md`](docs/model_ml.md) i bilans energii [`docs/bilans_energii.md`](docs/bilans_energii.md). |
 | Young Jewski | *(do uzupełnienia)* kod węzła domowego (pierwotna wersja odbiornika z Telegramem) |
 | Lycz | *(do uzupełnienia)* obudowa 3D (wersja B v2), schemat? |
 | водур (Mati) | *(do uzupełnienia)* dokumentacja |
-| *(kto?)* | *(do uzupełnienia)* model szerszenia: zbiór danych, trening, eksport `hornet_model.h` |
-| *(kto?)* | *(do uzupełnienia)* backend i aplikacja (API `/api/hives`) |
+| Antoni Pokrzywa | Backend (Cloudflare Workers + D1, API dla węzłów i aplikacji) i aplikacja mobilna Expo ([`app/`](app/)). |
 
 ---
 
@@ -326,4 +377,8 @@ Zasięgu w terenie nie mierzyliśmy. Docelowa odległość to ok. 5 km w linii w
 - ETSI EN 300 220-2 (pasmo 868 MHz, moc i limit czasu nadawania): https://www.etsi.org/deliver/etsi_en/300200_300299/30022002/03.02.01_60/en_30022002v030201p.pdf
 - Telegram Bot API: https://core.telegram.org/bots/api
 - Bambu Studio (druk obudowy): https://github.com/bambulab/BambuStudio
-- Specyfikacja API backendu VespaGuard: dokument od zespołu backendu (adres serwera w `secrets.h`, poza repozytorium).
+- API backendu VespaGuard: [`app/worker/API.md`](app/worker/API.md); Cloudflare Workers: https://developers.cloudflare.com/workers/, D1: https://developers.cloudflare.com/d1/
+- Expo: https://docs.expo.dev/
+- scikit-learn (trening MLP): https://scikit-learn.org/
+- Nagrania szerszenia (projekt DAFA): https://github.com/Barrois/Detecteur-ESP32-Cam-Blob-Detector
+- Pozostałe źródła części ML (literatura, zbiory danych): [`docs/model_ml.md`](docs/model_ml.md#źródła)

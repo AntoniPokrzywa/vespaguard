@@ -352,16 +352,16 @@ Rozwiązania rozważane w części ML są opisane szerzej w [`docs/model_ml.md`]
 
 ## 8. Wkład uczestników
 
-> **Do uzupełnienia przez zespół.** Wpisy poniżej to wersja robocza: każdy poprawia i uzupełnia swój wiersz.
+> Wersja robocza na podstawie repozytorium i kanału zespołu. Przed oddaniem trzeba ją porównać z podsumowaniami tygodni (Excel z UPEL-a). Miejsca oznaczone **[?]** wymagają potwierdzenia.
 
-| Osoba | Wkład |
-|---|---|
-| tabaluuga | Uruchomienie i diagnostyka sprzętu UL (mikrofon, karta SD, przycisk). Integracja firmware UL: model szerszenia, alarm LoRa z ACK, zapis CSV i nagrań WAV, pobieranie przez USB. Zmiany w DOM: Telegram w osobnym zadaniu, bramka do backendu z ID uli. Narzędzia `monitor.py` i `pobierz_sd.py`, testy całości, repozytorium. |
-| Jakub Żak (magyar) | Model ML szerszenia: dane syntetyczne i prawdziwe, cechy, trening MLP, testy, eksport do C, test zgodności C vs Python, test na PC ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/)). Detektor `hornet_detector.h` i pierwotny szkic UL z modelem. Dokumentacja [`docs/model_ml.md`](docs/model_ml.md) i bilans energii [`docs/bilans_energii.md`](docs/bilans_energii.md). |
-| Young Jewski | *(do uzupełnienia)* kod węzła domowego (pierwotna wersja odbiornika z Telegramem) |
-| Lycz | *(do uzupełnienia)* obudowa 3D (wersja B v2), schemat? |
-| водур (Mati) | *(do uzupełnienia)* dokumentacja |
-| Antoni Pokrzywa | Backend (Cloudflare Workers + D1, API dla węzłów i aplikacji) i aplikacja mobilna Expo ([`app/`](app/)). |
+| Osoba | Część projektu | Wkład |
+|---|---|---|
+| Lycz | Kierownik projektu | Podział i rozliczanie zadań, podsumowania tygodni, kontakt z prowadzącymi, zbieranie wymagań (np. poprawki aplikacji: historia zdarzeń, usuwanie alertu, mapa). **[?]** udział w schemacie elektrycznym |
+| tabaluuga | Sprzęt i firmware węzłów | Uruchomienie i diagnostyka sprzętu UL: mikrofon (właściwe piny I2S; razem z Wątorem poprawienie lutu), karta SD, przycisk. Firmware UL: integracja modelu, alarm LoRa z ACK, zapis CSV i nagrań WAV, pobieranie przez USB. Firmware DOM: Telegram w osobnym zadaniu, bramka do backendu z ID uli. Druk obudowy. Repozytorium, narzędzia `monitor.py` i `pobierz_sd.py`, testy całości, dokumentacja techniczna. |
+| Jakub Żak (magyar) | Audio i model ML | Model ML szerszenia: dane syntetyczne i prawdziwe, cechy, trening MLP, testy, eksport do C, test zgodności C vs Python, test na PC ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/)). Detektor `hornet_detector.h` i pierwsza wersja szkicu UL z modelem. Dokumentacja [`docs/model_ml.md`](docs/model_ml.md) i bilans energii [`docs/bilans_energii.md`](docs/bilans_energii.md). |
+| Antoni Pokrzywa (Young Jewski) | Backend i aplikacja | Backend (Cloudflare Workers + D1, API dla węzłów i aplikacji) i aplikacja mobilna Expo ([`app/`](app/)). Poprawki po uwagach prowadzącej: przesuwanie i usuwanie alertów, proste logowanie użytkowników. **[?]** mapa uli |
+| Mati (водур) | Zakupy, sprzęt, dokumentacja | Zakup elementów (rozliczenie zespołu), załatwienie zapasowej karty SD, gdy pierwsza nie działała w trybie SPI. Zestawienie dokumentacji projektu (`VespaGuard_dokumentacja.pdf`). **[?]** czy to Wątor, który przelutował mikrofon |
+| borygo | Obudowa i montaż | **[?]** Obudowy A i B (model 3D [`obudowa/`](obudowa/)), dobór elementów montażowych (śruby M3 do zamknięcia obudów, M2.5 do modułu Waveshare) |
 
 ---
 

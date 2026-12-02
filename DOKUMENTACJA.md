@@ -330,6 +330,12 @@ Zasięgu w terenie nie mierzyliśmy. Docelowa odległość to ok. 5 km w linii w
 | Zasilanie modułu SD z 5 V | Moduł jest opisany jako 3V3 i nie ma stabilizatora, więc 5 V mogłoby uszkodzić kartę. |
 | Wiązanie płytek po numerze portu USB w narzędziach | Numery portów zmieniają się po każdym podłączeniu, więc płytki są rozpoznawane po adresie MAC. |
 | Weryfikacja certyfikatu HTTPS | Na razie `setInsecure()` (MVP). Do zrobienia: pakiet certyfikatów głównych. |
+| Inne tematy projektu (burza mózgów) | Rozważaliśmy kontrolę jakości wody w stawach hodowlanych, odstraszanie ptaków i czujnik poziomu wody w studni. Wybraliśmy ochronę uli i skonsultowaliśmy pomysł z pszczelarzem (p. Kądziołka). |
+| Pułapka zamiast ostrzegania | Na początku rozważana; skupiliśmy się na samym wczesnym ostrzeganiu. |
+| Ładowarka Adafruit bq25185 z jednym ogniwem | Tańsza, ale wymagała lutowania, nie miała stabilizowanego 3,3 V i jest dla paneli 5–7 V. Wybraliśmy Waveshare 16120 (panel 18 V, większy akumulator). Starszą wersję Waveshare (D) odrzuciliśmy przez duży pobór w spoczynku. |
+| SMS przez modem GSM lub bramkę SMS | Modem w pasiece to większy pobór energii i karta SIM; Telegram jest darmowy i ma gotowe API botów. |
+| Platforma ThingsBoard | Zbyt rozbudowana jak na ten projekt; wystarczają Telegram i lekki backend. |
+| Backend na darmowym planie Render | Serwer usypiał się i budził nawet minutę; przenieśliśmy go na Cloudflare Workers. |
 
 Rozwiązania rozważane w części ML są opisane szerzej w [`docs/model_ml.md`](docs/model_ml.md#rozważane-rozwiązania-które-odpadły). Są tam m.in.:
 - przesyłanie dźwięku przez LoRa;
@@ -352,16 +358,16 @@ Rozwiązania rozważane w części ML są opisane szerzej w [`docs/model_ml.md`]
 
 ## 8. Wkład uczestników
 
-> Wersja robocza na podstawie repozytorium i kanału zespołu. Przed oddaniem trzeba ją porównać z podsumowaniami tygodni (Excel z UPEL-a). Miejsca oznaczone **[?]** wymagają potwierdzenia.
+Podział według cotygodniowych podsumowań zespołu (spotkania 1–9, 2.10–2.12.2026) i dokumentacji zespołu `VespaGuard_dokumentacja.pdf`. Każda osoba odpowiadała za jedną główną część systemu, a przy uruchamianiu prototypu (MVP) pracowali wszyscy.
 
-| Osoba | Część projektu | Wkład |
+| Osoba | Główna część | Wkład |
 |---|---|---|
-| Bartłomiej Łyczak | Kierownik projektu | Podział i rozliczanie zadań, podsumowania tygodni, kontakt z prowadzącymi, zbieranie wymagań (np. poprawki aplikacji: historia zdarzeń, usuwanie alertu, mapa uli). |
-| Łukasz Bilski | Sprzęt i firmware węzłów | Uruchomienie i diagnostyka sprzętu węzła przy ulu: mikrofon (właściwe piny I2S, razem z Mateuszem Wątorem poprawienie lutu), karta SD, przycisk. Firmware węzła przy ulu: integracja modelu, alarm LoRa z ACK, zapis CSV i nagrań WAV, pobieranie przez USB. Firmware węzła domowego: Telegram w osobnym zadaniu, bramka do backendu z ID uli. Druk obudowy. Repozytorium, narzędzia `monitor.py` i `pobierz_sd.py`, testy całości, dokumentacja techniczna. |
-| Jakub Żak | Audio i model ML | Model ML szerszenia: dane syntetyczne i prawdziwe, cechy, trening MLP, testy, eksport do C, test zgodności C vs Python, test na PC ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/)). Detektor `hornet_detector.h` i pierwsza wersja szkicu węzła przy ulu z modelem. Dokumentacja [`docs/model_ml.md`](docs/model_ml.md) i bilans energii [`docs/bilans_energii.md`](docs/bilans_energii.md). |
-| Antoni Pokrzywa | Backend i aplikacja | Backend (Cloudflare Workers + D1, API dla węzłów i aplikacji) i aplikacja mobilna Expo ([`app/`](app/)). Poprawki po uwagach prowadzącej: przesuwanie i usuwanie alertów, proste logowanie użytkowników. |
-| Mateusz Wątor | Zakupy, sprzęt, dokumentacja | Zakup elementów i rozliczenie zespołu, zapasowa karta SD (pierwsza nie działała w trybie SPI), poprawienie lutu mikrofonu razem z Łukaszem Bilskim. Zestawienie dokumentacji projektu (`VespaGuard_dokumentacja.pdf`). |
-| Bartłomiej Bieda | Obudowa i schemat | Projekt obudów A i B ([`obudowa/`](obudowa/)) i test wodoszczelności. Schemat elektryczny w KiCad z listą przewodów i torem zasilania (panel, Waveshare Solar Power Manager, ogniwa 18650). Dobór elementów montażowych (śruby M3, M2.5). |
+| Bartosz Łyczak | Kierownik projektu | Organizacja i nadzór nad pracą zespołu, propozycja tematu. Kontakt z pszczelarzem (p. Kądziołka) i spotkanie w pasiece, kontakt z dr. Grochotem. Przegląd gotowych modeli ML do analizy dźwięku z ula. Lutowanie i złożenie prototypu. Projekt interfejsu aplikacji i opis jej funkcji. Prezentacja biznesowa. |
+| Mateusz Wątor | Zakupy, uruchomienie sprzętu, dokumentacja | Karta projektu i notatki z burzy mózgów. Lista komponentów, sprawdzenie dostępności i zakupy. Diagram przepływu informacji. Pierwsze podłączenie podzespołów i pomiary, sprawdzenie paneli, kontakt z pszczelarzem. Naprawa mikrofonu (z Łukaszem Bilskim), zapasowa karta SD. Dokumentacja projektu. |
+| Jakub Żak | Audio i model ML | Bilans energetyczny ([`docs/bilans_energii.md`](docs/bilans_energii.md)). Przegląd zbiorów danych i plan TinyML. Testy komunikacji LoRa i Telegrama. Model testowy „klaśnięcie”, a potem model szerszenia: dane, cechy, trening, eksport do C, testy na sprzęcie ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/), [`docs/model_ml.md`](docs/model_ml.md)). |
+| Łukasz Bilski | Schemat, druk, integracja firmware | Schemat połączeń w KiCad i jego poprawki. Przegląd zbiorów danych. Druk obudów (prototyp i wersja końcowa). Debugowanie sprzętu: mikrofon (właściwe piny I2S, z Mateuszem Wątorem poprawienie lutu), karta SD. Test toru na modelu „klaśnięcie”. Wdrożenie modelu szerszenia w węźle przy ulu, zapis CSV i nagrań WAV, rozszerzenie komunikacji między płytkami i bramka do backendu. Repozytorium, narzędzia `monitor.py` i `pobierz_sd.py`. |
+| Bartłomiej Bieda | Zasilanie i obudowy | Układ ładowania akumulatora i zasilania (panel, Waveshare Solar Power Manager, ogniwa 18650). Projekt obudów 3D z myślą o wodoszczelności i przepuszczaniu dźwięku ([`obudowa/`](obudowa/)). Zabezpieczenie przed wilgocią: lakierowanie, uszczelnienie połączeń i pokrywy. Instrukcja montażu i test wodoszczelności. |
+| Antoni Pokrzywa | Komunikacja i aplikacja | Optymalizacja zużycia energii i wybór miejsca montażu przy ulu. Pierwsza wersja komunikacji LoRa między płytkami i powiadomień w Telegramie, połączenie LoRa z modelem, identyfikatory urządzeń. Backend (Cloudflare Workers + D1) i aplikacja do monitorowania uli ([`app/`](app/)), z poprawkami po uwagach prowadzącej (usuwanie alertów, logowanie). |
 
 ---
 

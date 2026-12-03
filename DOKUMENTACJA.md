@@ -389,7 +389,7 @@ Energię z akumulatora liczyliśmy dla zasilania XIAO napięciem 3,3 V z modułu
 |---|---|
 | Duży model (np. językowy) na płytce | Nie mieści się w pamięci i nie jest potrzebny; do klasyfikacji dźwięku wystarcza MLP z kilkoma tysiącami wag. |
 | Alarm po przekroczeniu progu głośności | Działał ([`vespaguard_ul_demo/`](vespaguard_ul_demo/)), ale reagował na każde klaśnięcie i stuknięcie. Został jako wersja zapasowa. |
-| Model „klaśnięcie” (MLP 12-16-8-1, [`vespaguard_ul_tinyml/`](vespaguard_ul_tinyml/)) | Posłużył do sprawdzenia całego toru TinyML – LoRa – Telegram. Uczony tylko na danych syntetycznych, na prawdziwym mikrofonie nie rozpoznawał niczego. Wniosek przenieśliśmy do modelu szerszenia: prawdziwe nagrania w treningu, augmentacja toru audio, test na nagraniach spoza treningu. |
+| Model „klaśnięcie” (MLP 12-16-8-1, [`vespaguard_ul_tinyml/`](vespaguard_ul_tinyml/)) | Model testowy: posłużył do uruchomienia i sprawdzenia całego toru TinyML – LoRa – Telegram i działał poprawnie. Nie był celem projektu, więc po sprawdzeniu toru zastąpiliśmy go modelem szerszenia, korzystając z tego samego schematu (cechy z FFT, mały MLP w czystym C). |
 | Pierwsza wersja detektora szerszenia tylko na danych syntetycznych | Nie wykryła prawdziwego szerszenia ani razu (był cichy i zagłuszony hałasem ulicy). Pomogło dodanie hałasu ulicznego i słabszego sygnału do danych, normalizacja cech i prawdziwe nagranie w treningu. |
 | Sceny z szerszeniem całkiem zagłuszonym przez tło | Model uczył się alarmować na sam szum. Ustawiliśmy minimalny poziom szerszenia względem tła. |
 | Mniejsza sieć 32-16 | Rzadziej myliła się na innych dźwiękach, ale wyraźnie gorzej wykrywała szerszenia przy stłumionym dole pasma. Została 64-32. |

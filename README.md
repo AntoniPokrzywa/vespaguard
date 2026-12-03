@@ -69,7 +69,7 @@ Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_
 - **Wykrywanie po samej głośności (próg dB):**
   - działało, ale reaguje na każde klaśnięcie i stuknięcie;
   - zostało tylko jako wersja demo/zapasowa.
-- **Model „klaśnięcie” (12-16-8-1):** trenowany na danych syntetycznych, dawał fałszywe alarmy. Zastąpił go model szerszenia.
+- **Model „klaśnięcie” (12-16-8-1):** model testowy do uruchomienia toru TinyML → LoRa → Telegram; działał poprawnie. Po sprawdzeniu toru zastąpił go docelowy model szerszenia.
 - **Mikrofon na D0/D1/D2 (jak w historia.txt):** to nie jest prawdziwe podłączenie, faktycznie są D5/D6/D4.
 - **Pierwsza karta SD (8 GB):** działała w komputerze, ale w układzie nie odpowiadała, prawdopodobnie przez zarysowany styk. Wymieniona na kartę 2 GB, która działa.
 - **Zasilanie modułu SD z 5V:** odpadło, bo moduł jest opisany jako 3V3.

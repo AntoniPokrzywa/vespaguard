@@ -1,6 +1,6 @@
 # Bilans energii węzła przy ulu (szacunek z kart katalogowych)
 
-Autor: Jakub Żak (magyar).
+Autor: Jakub Żak.
 
 Węzeł przy ulu zużywa ok. 5,9 Wh na dobę (zakres 4,6–10,7 Wh), a akumulator wystarcza na ok. 6,5 doby bez słońca. To obliczenia z kart katalogowych, a nie pomiar. Węzeł działa cały czas, bez usypiania.
 

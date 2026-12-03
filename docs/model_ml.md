@@ -1,6 +1,6 @@
 # Model ML – detektor szerszenia
 
-Autor części audio/ML: Jakub Żak (magyar), zespół 1 (audio/ML) razem z Łukaszem Bilskim.
+Autor części audio/ML: Jakub Żak, zespół 1 (audio/ML) razem z Łukaszem Bilskim.
 
 ## W skrócie
 

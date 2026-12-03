@@ -2,7 +2,7 @@
 
 Wykrywanie szerszeni przy ulu: mikrofon + TinyML na XIAO ESP32-S3, alarm przez LoRa do węzła domowego, który wysyła powiadomienie na Telegram i zdarzenie do backendu.
 
-> Pełna dokumentacja techniczna (odtworzenie projektu, odwołania do kodu, źródła, rozważane rozwiązania, wkład uczestników): **[DOKUMENTACJA.md](DOKUMENTACJA.md)**.
+> Pełna dokumentacja techniczna (odtworzenie projektu, odwołania do kodu, rozważane rozwiązania, wkład uczestników): **[DOKUMENTACJA.md](DOKUMENTACJA.md)**.
 
 ## 1. Kod
 - **Węzeł przy ulu (docelowy):** `vespaguard_ul_szerszen/`

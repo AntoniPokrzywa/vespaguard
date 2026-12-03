@@ -1,390 +1,414 @@
 # VespaGuard – dokumentacja techniczna
 
-System wykrywa szerszenie przy ulu po dźwięku i powiadamia pszczelarza. Węzeł przy ulu nasłuchuje mikrofonem, a mała sieć neuronowa (TinyML) działająca na mikrokontrolerze rozpoznaje dźwięk szerszenia. Alarm idzie radiem LoRa do węzła domowego, który wysyła powiadomienie na Telegram i zapisuje zdarzenie w backendzie aplikacji.
+**Zespół:** Bartosz Łyczak, Mateusz Wątor, Jakub Żak, Łukasz Bilski, Bartłomiej Bieda, Antoni Pokrzywa
 
-Dokument ma pozwolić osobie spoza zespołu odtworzyć projekt: zbudować sprzęt, skonfigurować środowisko, wgrać oprogramowanie i sprawdzić działanie. Odwołania do kodu prowadzą do konkretnych linii w repozytorium. Na końcu są rozwiązania rozważane i odrzucone, wkład uczestników i źródła.
+VespaGuard to urządzenie montowane przy ulu, które nasłuchuje dźwięku przy wylocie i rozpoznaje brzęczenie szerszenia. Po wykryciu wysyła alarm przez radio LoRa do drugiego modułu w domu, a ten powiadamia pszczelarza w Telegramie i zapisuje zdarzenie w aplikacji.
 
-> Odnośniki do kodu wskazują commit `bcddfb4`, więc numery linii się nie przesuną. Skrót: `UL` = węzeł przy ulu, `DOM` = węzeł domowy.
+Dokument opisuje, jak zbudować i uruchomić system od zera (rozdz. 3–4), jak działa jego oprogramowanie (rozdz. 5), co sprawdziliśmy w testach (rozdz. 6), jakie rozwiązania rozważaliśmy i odrzuciliśmy (rozdz. 8) oraz kto co zrobił (rozdz. 9). Odnośniki do kodu wskazują konkretne linie w commicie `b9d2888`, więc nie przesuną się przy dalszych zmianach w repozytorium.
 
----
+## Spis treści
 
-## 1. Architektura
-
-```
- ┌──────────────── węzeł przy ulu (UL) ────────────────┐            ┌───────── węzeł domowy (DOM) ─────────┐
- │ mikrofon I2S ─► bufor 32 ms ─► cechy (FFT) ─► MLP    │   LoRa     │ odbiór ramki ─► ACK                  │
- │ ICS-43434        │                 inne/pszczoła/    │  868 MHz   │      │                               │
- │                  │                 szerszeń          │ ─────────► │      ├─► Telegram (powiadomienie)    │
- │                  ▼                     │             │ ◄───────── │      └─► backend HTTPS (ul, zdarzenia)│
- │ karta microSD: CSV co 1 s + nagranie WAV przy alarmie│    ACK     │            ▲ Wi-Fi 2,4 GHz           │
- └──────────────────────────────────────────────────────┘            └──────────────────────────────────────┘
-```
-
-Backend (Cloudflare Workers + D1) przechowuje ule i zdarzenia, a aplikacja mobilna (Expo) je pokazuje.
-
-- **UL** nie ma internetu, ma tylko radio LoRa. Zasięg to kilka km w linii widzenia, a pobór prądu jest mały.
-- **DOM** jest bramką: odbiera ramki LoRa i przez Wi-Fi rozmawia z Telegramem oraz backendem.
-- Oba węzły korzystają z tego samego protokołu ramek ([`protocol.h`](vespaguard_ul_szerszen/protocol.h)) i tej samej konfiguracji radia ([`lora_radio.h`](vespaguard_ul_szerszen/lora_radio.h)). **Oba pliki muszą być identyczne w obu szkicach.**
+1. [Wstęp](#1-wstęp)
+2. [Architektura systemu](#2-architektura-systemu)
+3. [Sprzęt](#3-sprzęt)
+4. [Odtworzenie projektu krok po kroku](#4-odtworzenie-projektu-krok-po-kroku)
+5. [Jak działa oprogramowanie](#5-jak-działa-oprogramowanie)
+6. [Testy i wyniki](#6-testy-i-wyniki)
+7. [Bilans energetyczny](#7-bilans-energetyczny)
+8. [Rozwiązania rozważane i ślepe zaułki](#8-rozwiązania-rozważane-i-ślepe-zaułki)
+9. [Wkład członków zespołu](#9-wkład-członków-zespołu)
 
 ---
 
-## 2. Sprzęt
+## 1. Wstęp
 
-### 2.1 Lista elementów
+Szerszenie polują na pszczoły przy wylocie ula. Zawisają przed wejściem i chwytają wracające robotnice, a przy dłuższej presji cała rodzina słabnie. Pszczelarz nie jest stale przy pasiece, więc zwykle dowiaduje się o problemie dopiero wtedy, gdy szkody są już widoczne.
 
-| Element | Ilość | Uwagi |
+Szerszeń brzęczy wyraźnie niżej niż pszczoła (częstotliwość podstawowa ok. 110–125 Hz, u pszczoły ok. 210–250 Hz) i długo wisi w jednym miejscu, dlatego da się go wykryć akustycznie. Przyjęliśmy następujące założenia:
+
+- w pasiece nie ma Wi-Fi ani prądu, więc węzeł przy ulu zasila panel słoneczny z akumulatorem, a z domem łączy się wyłącznie przez LoRa 868 MHz;
+- dźwięk jest rozpoznawany na mikrokontrolerze (TinyML), a przez radio idą tylko kilkunastobajtowe komunikaty;
+- powiadomienie ma dotrzeć do pszczelarza w ciągu ok. 2 minut od pojawienia się szerszenia;
+- układ składa się z gotowych modułów łączonych przewodami, bez projektowania własnej płytki.
+
+## 2. Architektura systemu
+
+System składa się z trzech części: węzła przy ulu, węzła domowego oraz usług internetowych (Telegram, backend i aplikacja). Rysunek pokazuje przepływ informacji użytkowych (U), kontrolnych (K) i zasilanie (Z). Źródło diagramu: [`docs/przeplyw_danych.drawio`](docs/przeplyw_danych.drawio).
+
+![Przepływ informacji w systemie VespaGuard](docs/przeplyw_danych.png)
+
+Mikrofon przesyła do mikrokontrolera XIAO ciągły strumień próbek przez I2S (U1). Mniej więcej raz na sekundę XIAO liczy cechy widma, uruchamia sieć neuronową i zapisuje wynik na kartę SD (U2). Gdy wykryje szerszenia, wysyła przez moduł SX1262 ramkę ALARM (U3, U4), a raz na godzinę ramkę STATUS. Węzeł domowy od razu odsyła potwierdzenie (K3), a potem przekazuje informację do Telegrama (U6, U7) i do backendu (U8), z którego korzysta aplikacja (U11). Komputer nie bierze udziału w normalnej pracy systemu. Służy do pobierania danych z karty, treningu modelu i wgrywania programu (U9, K6).
+
+| Część | Kod |
+|---|---|
+| Węzeł przy ulu | [`vespaguard_ul_szerszen/`](vespaguard_ul_szerszen/) |
+| Węzeł domowy (bramka) | [`vespaguard_dom_demo/`](vespaguard_dom_demo/) |
+| Wspólny protokół i konfiguracja radia | `protocol.h`, `lora_radio.h` – identyczne kopie w obu szkicach |
+| Backend (Cloudflare Workers + D1) | [`app/worker/`](app/worker/) |
+| Aplikacja (Expo, telefon i przeglądarka) | [`app/mobile/`](app/mobile/) |
+| Trening modelu | [`ml/hornet/`](ml/hornet/), opis: [`docs/model_ml.md`](docs/model_ml.md) |
+| Narzędzia na PC | [`monitor.py`](monitor.py), [`pobierz_sd.py`](pobierz_sd.py), [`pc_test/`](pc_test/), [`dzwieki_testowe/`](dzwieki_testowe/) |
+| Obudowa | [`obudowa/`](obudowa/) |
+
+---
+
+## 3. Sprzęt
+
+### 3.1. Elementy
+
+| Element | Szt. | Uwagi |
 |---|---|---|
-| Seeed Studio XIAO ESP32-S3 + Wio-SX1262 (kit, złącze B2B) | 2 | jeden do ula, jeden do domu; ESP32-S3 z 8 MB PSRAM |
-| Antena 868 MHz (u.FL) | 2 | w zestawie |
-| Mikrofon I2S Adafruit ICS-43434 | 1 | tylko UL |
-| Moduł czytnika microSD (SPI, zasilanie 3V3) | 1 | tylko UL |
-| Karta microSD (FAT32) | 1 | przetestowana karta 2 GB. Uwaga: jedna z kart działała w komputerze, a w trybie SPI nie odpowiadała, patrz [6](#6-rozwiązania-rozważane-i-odrzucone) |
-| Płytka stykowa i przewody | – | prototyp |
-| Obudowa drukowana 3D | 1 | [`obudowa/`](obudowa/README.md) |
+| Seeed XIAO ESP32-S3 z nakładką Wio-SX1262 (zestaw ze złączem B2B i anteną 868 MHz) | 2 | ESP32-S3 z 8 MB PSRAM; jeden zestaw przy ulu, drugi w domu |
+| Mikrofon I2S MEMS Adafruit ICS-43434 | 1 | mikrofon cyfrowy, 24 bity |
+| Moduł czytnika microSD (SPI, 3,3 V) i karta microSD | 1 | karta w FAT32 |
+| Panel słoneczny 18 V, 10 W | 1 | |
+| Waveshare Solar Power Manager (16120) | 1 | ładowarka z MPPT, zabezpieczenia ogniw, wyjścia 5 V i 3,3 V |
+| Ogniwa Li-ion 18650 (Samsung 35E) z koszykiem | 3 | połączone równolegle, ok. 10,5 Ah |
+| Bezpiecznik z gniazdem | 1 | na przewodzie plusowym akumulatora |
+| Złącze magnetyczne z kablem USB | 1 | ładowanie awaryjne bez otwierania obudowy |
+| Przewód JST PH2.0, goldpiny, przewody połączeniowe | – | |
+| Obudowy drukowane w 3D, dławiki PG7, uszczelki, siatka akustyczna | – | rozdz. 3.4 |
+| Ładowarka USB 5 V | 1 | zasilanie węzła domowego |
 
-### 2.2 Połączenia (UL)
+Elektronika i zasilanie kosztowały łącznie ok. 490 zł. Węzeł domowy to sam zestaw XIAO + Wio-SX1262 z anteną, bez dodatkowych elementów.
 
-```
-Mikrofon ICS-43434:  3V->3V3, GND->GND, BCLK->D5, LRCL(WS)->D6, DOUT->D4, SEL->GND (kanał lewy)
-Moduł microSD:       3V3->3V3, GND->GND, CLK->D8, MISO->D9, MOSI->D10, CS->D3
-LoRa (B2B, wewn.):   NSS=GPIO41, DIO1=39, RST=42, BUSY=40, RF-SW=38, SPI na D8/D9/D10 (wspólne z kartą SD)
-Przycisk:            na płytce Wio-SX1262, GPIO21 (wspólny z diodą XIAO), wciśnięty = LOW
-Wolne piny:          D0, D1, D2, D7
-```
+### 3.2. Połączenia w węźle przy ulu
 
-- Karta SD i LoRa dzielą magistralę SPI, a rozróżnia je osobny pin CS: D3 dla karty, GPIO41 dla radia.
-- Piny radia są w [`lora_radio.h` L22](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h#L22).
-- Piny mikrofonu są w [`vespaguard_ul_szerszen.ino` L295](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L283-L302) (`i2s.setPins(D5, D6, -1, D4)`).
-- Pierwotny przewodnik montażu [`historia.txt`](historia.txt) podaje dla mikrofonu D0/D1/D2. **To nieaktualne.** Obowiązuje rozpiska powyżej.
-- DOM to sam zestaw XIAO + Wio-SX1262 z anteną, bez dodatkowych elementów.
+Nakładka Wio-SX1262 wpina się w złącze pod płytką XIAO, więc radio nie wymaga przewodów. Karta SD korzysta z tej samej magistrali SPI co radio i ma osobny pin wyboru (CS). XIAO ma tylko jeden pin 3V3 i jeden GND, dlatego zasilanie mikrofonu i karty rozprowadziliśmy przez krótkie odcinki listwy goldpin ze zwartymi pinami.
 
-### 2.3 Zasilanie
+| Moduł | Pin modułu | Pin XIAO |
+|---|---|---|
+| Mikrofon ICS-43434 | 3V, GND | 3V3, GND |
+| | BCLK / LRCL (WS) / DOUT | D5 / D6 / D4 |
+| | SEL | GND (kanał lewy) |
+| Moduł microSD | 3V3, GND | 3V3, GND |
+| | CLK / MISO / MOSI | D8 / D9 / D10 (wspólne z LoRa) |
+| | CS | D3 |
+| Wio-SX1262 (złącze B2B) | NSS / DIO1 / RESET / BUSY / przełącznik RF | GPIO 41 / 39 / 42 / 40 / 38 |
+| Przycisk na nakładce | – | GPIO21 (wciśnięty = LOW) |
+| Wolne | – | D0, D1, D2, D7 |
 
-Szacunkowy bilans energii węzła przy ulu (ok. 5,9 Wh na dobę, akumulator i panel 10 W, obliczenia z kart katalogowych) jest w [`docs/bilans_energii.md`](docs/bilans_energii.md), autor: Jakub Żak.
+Piny mikrofonu ustawia [`vespaguard_ul_szerszen.ino:296`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L296), a piny radia [`lora_radio.h:22`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/lora_radio.h#L22). Przewody I2S warto zostawić krótkie, najlepiej do ok. 15 cm. Antena LoRa musi być podłączona przed pierwszym nadawaniem.
 
-### 2.4 Obudowa
+### 3.3. Zasilanie
 
-Obudowa „B” v2 składa się z korpusu i pokrywki, ułożonych na jednej płycie 148 × 190 mm. Model jest w pliku [`obudowa/VespaGuard_obudowy_v2_B.3mf`](obudowa/VespaGuard_obudowy_v2_B.3mf).
+Panel jest podłączony do wejścia SOLAR IN modułu Waveshare, a akumulator do gniazda BAT przewodem PH2.0. XIAO dostaje zasilanie z listwy 3,3 V modułu bezpośrednio na pin 3V3, a mikrofon i karta SD biorą je z tego samego pinu. Moduł ładuje ogniwa z wykorzystaniem MPPT i chroni je przed przeładowaniem, nadmiernym rozładowaniem i zwarciem. Same ogniwa nie mają zabezpieczeń, więc przy koszyku jest bezpiecznik. Węzeł domowy zasila zwykła ładowarka USB.
 
-Ustawienia druku w Bambu Studio (drukarki X2D / H2C):
-- filament Bambu ABS, Shrinkage XY 99,4%;
-- płyta Textured PEI;
-- 4 ścianki, wypełnienie gyroid 15%, brim 5 mm, bez supportów;
-- nie klikać „Arrange”.
+Przy pierwszym uruchomieniu trzeba pamiętać o kilku rzeczach:
 
-Szczegóły są w [`obudowa/README.md`](obudowa/README.md).
+1. Przełącznik MPPT SET na spodzie modułu należy przestawić na 18 V. Fabrycznie jest ustawiony na 6 V i wtedy panel 18 V ładuje słabo.
+2. Napięcia ogniw przed włożeniem do koszyka powinny różnić się najwyżej o ok. 0,05 V. W przeciwnym razie po połączeniu ogniwa będą się nawzajem ładować dużym prądem.
+3. Polaryzację wtyczki PH2.0 trzeba sprawdzić miernikiem, bo w kupnych przewodach kolory bywają zamienione.
+4. Najpierw sprawdzamy sam moduł (na wyjściu powinno być ok. 3,3 V), a dopiero potem podłączamy XIAO. Przed programowaniem płytki przez USB odłączamy zasilanie z modułu.
+
+### 3.4. Obudowy i montaż
+
+Urządzenie przy ulu składa się z dwóch obudów połączonych przewodem zasilającym o długości ok. 1–1,5 m. W obudowie A, montowanej pod panelem, są ogniwa i moduł zasilania. Obudowa B stoi 5–10 cm od wylotu ula i mieści XIAO z radiem, mikrofon i kartę SD. Otwór mikrofonu zasłania siatka akustyczna, która przepuszcza dźwięk, ale zatrzymuje wodę i owady. Dzięki takiemu podziałowi panel może stać w słońcu, a mikrofon przy samym wylocie.
+
+Model obudowy B (korpus i pokrywka na jednej płycie 148 × 190 mm) jest w pliku [`obudowa/VespaGuard_obudowy_v2_B.3mf`](obudowa/VespaGuard_obudowy_v2_B.3mf). Drukowaliśmy z ABS, który lepiej niż PLA znosi słońce i wysoką temperaturę: 4 ścianki, wypełnienie gyroid 15%, brim 5 mm, bez podpór, kompensacja skurczu XY 99,4%. Części są już ułożone na płycie, więc w slicerze nie należy używać automatycznego rozmieszczania. Szczegóły są w [`obudowa/README.md`](obudowa/README.md). Wydruki polakierowaliśmy, przewody wchodzą do obudów przez dławiki PG7, a połączenia i pokrywy są uszczelnione.
+
+Przy montażu warto pamiętać, że:
+
+- panel powinien być zwrócony na południe i pochylony o ok. 30–45°, tak żeby nie zasłaniał go ul ani rośliny;
+- antena LoRa powinna stać pionowo, z dala od metalu i akumulatorów;
+- przewody najlepiej wprowadzić do dławików od dołu, z pętlą, z której woda skapuje, zamiast spływać do obudowy;
+- węzeł domowy najlepiej postawić przy oknie od strony pasieki.
+
+Szczelność sprawdziliśmy prostym testem. Do obu obudów włożyliśmy suchy ręcznik papierowy o masie 4 g i przez 10 minut polewaliśmy zamknięte obudowy silnym strumieniem wody z prysznica. Po teście oba ręczniki nadal ważyły 4 g, więc woda nie dostała się do środka.
 
 ---
 
-## 3. Odtworzenie projektu krok po kroku
+## 4. Odtworzenie projektu krok po kroku
 
-### 3.1 Środowisko
+### 4.1. Środowisko
 
-| Składnik | Wersja (przetestowana) | Uwagi |
-|---|---|---|
-| Arduino IDE 2 **albo** `arduino-cli` | arduino-cli 1.6.0 | |
-| Pakiet płytek *esp32 by Espressif* | **3.3.12** | URL menedżera płytek: `https://espressif.github.io/arduino-esp32/package_esp32_index.json` |
-| RadioLib | **7.8.1** | **Nie 8.x.** RadioLib 8.0.0 zmienia API `setPacketReceivedAction`/`clearPacketReceivedAction` i kod się nie kompiluje. |
-| ArduinoJson | 7.4.3 | tylko DOM |
-| Python 3 + `pyserial` | – | tylko narzędzia na PC (`monitor.py`, `pobierz_sd.py`) |
+Pracowaliśmy w Arduino IDE 2, a część kompilacji robiliśmy z linii poleceń przez `arduino-cli` (1.6.0). Używaliśmy pakietu płytek **esp32 od Espressif 3.3.12** oraz bibliotek **RadioLib 7.8.1** i **ArduinoJson 7.4.3** (tylko węzeł domowy). Można użyć innego środowiska, np. PlatformIO, trzeba tylko pamiętać o dwóch rzeczach:
 
-Ustawienia płytki (Tools):
-- **Board:** `XIAO_ESP32S3`
-- **PSRAM: `OPI PSRAM`.** Wymagane, bo w PSRAM jest bufor nagrań.
-- **USB CDC On Boot: `Enabled`.** To ustawienie domyślne. Przy `Disabled` nic nie pojawia się na porcie szeregowym.
+- w ustawieniach płytki `XIAO_ESP32S3` musi być włączona pamięć **PSRAM: OPI PSRAM**, bo korzysta z niej bufor nagrań;
+- RadioLib musi być w wersji 7.x – w wersji 8.0 zmieniło się API `setPacketReceivedAction` i kod się nie kompiluje.
+
+Opcja USB CDC On Boot powinna zostać włączona (to ustawienie domyślne), inaczej na porcie szeregowym nic nie widać. Narzędzia na PC wymagają Pythona 3 z pakietem `pyserial`.
 
 ```bash
 arduino-cli core install esp32:esp32@3.3.12
 arduino-cli lib install RadioLib@7.8.1 ArduinoJson@7.4.3
 ```
 
-### 3.2 Konfiguracja
+### 4.2. Konfiguracja
 
-- **DOM:** skopiuj [`secrets.example.h`](vespaguard_dom_demo/secrets.example.h) jako `secrets.h`, w tym samym katalogu, i uzupełnij:
-  - `WIFI_SSID` i `WIFI_PASSWORD`. **Sieć musi być w paśmie 2,4 GHz.** Hotspot iPhone'a wymaga opcji „Maksymalna zgodność”.
-  - `TG_BOT_TOKEN`: token bota od @BotFather.
-  - `TG_CHAT_ID`: id czatu, na który idą powiadomienia.
-  - `BACKEND_URL`: adres backendu, bez ukośnika na końcu. Aktualny adres jest w [`app/worker/API.md`](app/worker/API.md) (Cloudflare Workers).
+- **Węzeł domowy:** skopiuj [`vespaguard_dom_demo/secrets.example.h`](vespaguard_dom_demo/secrets.example.h) jako `secrets.h` w tym samym katalogu i uzupełnij:
+  - `WIFI_SSID`, `WIFI_PASSWORD` – sieć musi być w paśmie **2,4 GHz** (w hotspocie iPhone'a trzeba włączyć „Maksymalna zgodność”);
+  - `TG_BOT_TOKEN` – token bota, który dostaje się od @BotFather po komendzie `/newbot`;
+  - `TG_CHAT_ID` – identyfikator czatu na powiadomienia; najłatwiej go poznać, wysyłając do bota pierwszą wiadomość, bo węzeł wypisuje na porcie szeregowym id nieznanego czatu;
+  - `BACKEND_URL` – adres backendu bez ukośnika na końcu, np. `https://vespaguard-api.vespa-guard.workers.dev`.
 
+  Plik `secrets.h` jest w `.gitignore`, więc dane dostępowe nie trafiają do repozytorium.
+- **Węzeł przy ulu:** ustaw numer węzła `NODE_ID` ([`vespaguard_ul_szerszen.ino:26`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L26)). Każdy ul musi mieć inny numer. W backendzie numer staje się identyfikatorem ula, np. 1 → `VG-0001`.
+- **Narzędzia na PC:** skopiuj `plytki.example.json` jako `plytki.json` i wpisz adresy MAC obu płytek (pole `SER=` w wyniku `python -m serial.tools.list_ports -v`).
 
-  Plik `secrets.h` jest w `.gitignore` i nie trafia do repozytorium.
-- **UL:** `NODE_ID` w [L26](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L26). Każdy ul musi mieć inny numer. W backendzie numer staje się ID ula `VG-%04u`, np. 1 → `VG-0001`.
-- **Narzędzia PC:** skopiuj `plytki.example.json` jako `plytki.json` i wpisz adresy MAC płytek. Zobaczysz je w `python -m serial.tools.list_ports -v` w polu `SER=`.
-
-### 3.3 Kompilacja i wgranie
+### 4.3. Kompilacja i wgranie
 
 ```bash
 FQBN=esp32:esp32:XIAO_ESP32S3:PSRAM=opi
 arduino-cli compile --fqbn $FQBN vespaguard_ul_szerszen
-arduino-cli upload  -p <port_UL>  --fqbn $FQBN vespaguard_ul_szerszen
+arduino-cli upload  -p <port_ul>  --fqbn $FQBN vespaguard_ul_szerszen
 arduino-cli compile --fqbn $FQBN vespaguard_dom_demo
-arduino-cli upload  -p <port_DOM> --fqbn $FQBN vespaguard_dom_demo
+arduino-cli upload  -p <port_dom> --fqbn $FQBN vespaguard_dom_demo
 ```
 
-Port szeregowy działa z prędkością 115200 baud, a komendy trzeba kończyć znakiem nowej linii („New Line”).
+Port szeregowy pracuje z prędkością 115200 bit/s, a komendy kończy znak nowej linii. Gotowe wagi modelu są już w `vespaguard_ul_szerszen/hornet_model.h`, więc do samego uruchomienia trening nie jest potrzebny.
 
-### 3.4 Sprawdzenie działania
+### 4.4. Sprawdzenie działania
 
-1. **DOM.** Po włączeniu na porcie szeregowym powinno się pojawić:
-   - `[LoRa] start: 0`;
-   - `[WiFi] polaczono`;
-   - `[Telegram] WYSLANO … Węzeł domowy uruchomiony`;
-   - `[Backend] ul VG-0001 zarejestrowany`.
-2. **UL.** Po włączeniu powinno się pojawić:
-   - `[LoRa] start: 0`;
-   - `[SD] karta OK`;
-   - `[NAGRANIE] bufor 12 s w PSRAM: OK`;
-   - potwierdzenie ramki STATUS: `ACK seq=… (proba 1)`.
-3. **Podgląd obu płytek naraz:** `python monitor.py`. Sam Enter wysyła ręczny alarm z UL.
-4. **Test wykrywania:** puść nagranie szerszenia, np. z YouTube albo [`dzwieki_testowe/szerszen.wav`](dzwieki_testowe/), 20–50 cm od mikrofonu, przez ok. 5 s. Oczekiwany przebieg:
-   - po ok. 3 s pojawia się `>>> WYKRYTO SZERSZENIA`;
-   - przychodzi ACK;
-   - na Telegramie pojawia się wiadomość „ALARM #n: szerszeń przy ulu VG-0001!”.
-5. **Dane z karty:** `python pobierz_sd.py` zapisuje CSV i nagrania WAV w `~/Desktop/vespaguard_sd/`.
+1. **Węzeł domowy** po włączeniu wypisuje kolejno: `[LoRa] start: 0`, `[WiFi] polaczono`, `[Telegram] WYSLANO … Węzeł domowy uruchomiony` i `[Backend] ul VG-0001 zarejestrowany`. Na Telegram przychodzi wiadomość o uruchomieniu.
+2. **Węzeł przy ulu** wypisuje: `[LoRa] start: 0`, `[SD] karta OK`, `[NAGRANIE] bufor 12 s w PSRAM: OK`, a po wysłaniu ramki STATUS `ACK seq=… (proba 1)`.
+3. **Podgląd obu płytek naraz:** `python monitor.py` pokazuje logi obu węzłów w dwóch kolorach. Wciśnięcie Enter wysyła ręczny alarm z ula (to samo robi przycisk na nakładce i komenda `alarm`).
+4. **Test wykrywania:** odtwórz nagranie szerszenia (np. [`dzwieki_testowe/szerszen.wav`](dzwieki_testowe/)) z głośnika z dobrym basem, 20–50 cm od mikrofonu, przez ok. 5 s. Po ok. 3 s pojawia się `>>> WYKRYTO SZERSZENIA`, przychodzi ACK, a na Telegramie wiadomość „ALARM #n: szerszeń przy ulu VG-0001!”.
+5. **Sam Telegram, bez radia:** komenda `sim alarm` na węźle domowym.
+6. **Dane z karty:** `python pobierz_sd.py` pobiera przez USB plik CSV i nagrania WAV do katalogu `vespaguard_sd` na pulpicie (wcześniej trzeba zamknąć `monitor.py`, bo oba skrypty używają tego samego portu).
 
-### 3.5 Model ML, aplikacja i backend
+### 4.5. Backend i aplikacja
 
-- **Trening modelu** od nowa albo douczenie na nowych nagraniach: [`ml/hornet/README.md`](ml/hornet/README.md). Wymagania są w [`ml/requirements.txt`](ml/requirements.txt). Wynikiem jest nowy `vespaguard_ul_szerszen/hornet_model.h`.
-- **Test modelu na PC** (mikrofon albo plik audio): [`pc_test/INSTRUKCJA.txt`](pc_test/INSTRUKCJA.txt).
-- **Zgodność obliczeń C z Pythonem:** [`tools/parity.cpp`](tools/parity.cpp), opis w [`docs/model_ml.md`](docs/model_ml.md).
-- **Backend** (Cloudflare Workers + baza D1): [`app/worker/`](app/worker/), API w [`app/worker/API.md`](app/worker/API.md).
-- **Aplikacja mobilna** (Expo / React Native): [`app/mobile/`](app/mobile/). Adres API ustawia się w `.env`, szablon jest w `.env.example`.
+Gotowy backend działa pod adresem `https://vespaguard-api.vespa-guard.workers.dev`, a aplikacja w przeglądarce pod `https://vespaguard.vespa-guard.workers.dev`. Do korzystania z aplikacji wystarczy założyć w niej konto i dodać ul o identyfikatorze z naklejki (np. `VG-0001`). Opis API jest w [`app/worker/API.md`](app/worker/API.md).
 
----
+Własną instancję stawia się na koncie Cloudflare (wymagany Node.js):
 
-## 4. Implementacja
+```bash
+cd app/worker
+npm install
+npx wrangler login
+npx wrangler d1 create vespaguard-db   # zwrócone database_id wpisz do wrangler.jsonc
+npm run migrate                        # tabele uli, zdarzeń, heartbeatów i kont
+npm run deploy
 
-### 4.1 Protokół radiowy – [`protocol.h`](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h)
+cd ../mobile
+npm install
+# w pliku .env (szablon .env.example) ustaw EXPO_PUBLIC_API_URL na adres backendu
+npx expo start                         # aplikacja na telefonie (Expo Go) albo w przeglądarce
+npm run deploy                         # opcjonalnie: wersja webowa na Cloudflare
+```
 
-- **Ramka:** `MAGIC 0xB5 | typ | węzeł | seq | długość | dane (≤16 B) | CRC16-CCITT` ([L13–L47](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L13-L47)). Jest krótka, żeby zmieścić się w czasie nadawania i limicie 1%.
-- **Typy ramek:** `ALARM`, `STATUS`, `HEARTBEAT`, `ACK` ([L16–L19](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L16-L19)).
-- **Treść:**
-  - alarm: rodzaj zagrożenia, pewność w %, trafienia z okna;
-  - status: bateria w mV, tryb zasilania, stan rodziny, temperatura ([L49–L65](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L49-L65)).
-- **Funkcje:**
-  - CRC: [`crc16` L67](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L67-L75);
-  - kodowanie i dekodowanie: [`encode`/`decode` L77–L107](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L77-L107);
-  - tworzenie ramek: [`make*`/`makeAck` L118–L145](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L118-L145);
-  - odczyt treści: [`parse` L147+](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/protocol.h#L147-L171).
-- **Duplikaty:** numer `seq` pozwala DOM odrzucić duplikat, gdy UL ponawia ramkę, bo nie dostał ACK.
+Po zmianie adresu backendu trzeba go też wpisać w `BACKEND_URL` węzła domowego.
 
-### 4.2 Radio LoRa – [`lora_radio.h`](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h)
+### 4.6. Trening modelu
 
-- **Parametry** ([L12–L19](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h#L12-L19)):
-  - 868,1 MHz, BW 125 kHz, SF7, CR 4/5;
-  - sync word 0x12 (sieć prywatna);
-  - 14 dBm, preambuła 8, TCXO 1,8 V.
-- **Pasmo:** podpasmo 868,0–868,6 MHz zgodnie z ETSI EN 300 220 dopuszcza moc 14 dBm (25 mW ERP) przy limicie 1% czasu nadawania.
-- **Start radia:** [`begin` L26–L41](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h#L26-L41). DIO2 steruje przełącznikiem RF, a odbiór jest obsługiwany przerwaniem.
-- **Wysyłanie:** [`send` L43–L55](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h#L43-L55). Na czas nadawania odpina przerwanie, żeby koniec nadawania nie udawał odebranej ramki. Zwraca czas nadawania, który jest potrzebny do liczenia limitu 1%.
-- **Odbiór:** [`receive` L57+](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/lora_radio.h#L57-L70).
+Trening jest potrzebny tylko do douczenia albo zmiany modelu. Wymaga Pythona 3.10+, Gita i opcjonalnie ffmpeg (do plików mp3). Szczegóły są w [`ml/hornet/README.md`](ml/hornet/README.md) i [`docs/model_ml.md`](docs/model_ml.md).
 
-### 4.3 Węzeł przy ulu – [`vespaguard_ul_szerszen.ino`](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino)
+```bash
+pip install -r ml/requirements.txt
+cd ml/hornet
+python prepare_data.py           # pobranie publicznych nagrań szerszenia
+python train.py 3000             # 3000 scen na klasę, ok. 10 min
+python fit.py 64,32              # trening MLP -> model.pkl
+python evalreal.py model.pkl     # test na nagraniu spoza treningu
+python evalneg.py model.pkl      # fałszywe alarmy na innych dźwiękach
+python export.py model.pkl ../../vespaguard_ul_szerszen/hornet_model.h
+cd ../..
+g++ -O2 -std=c++17 -o parity tools/parity.cpp && ./parity ml/hornet/test_dafa2.raw
+```
 
-**Kolejność po włączeniu** ([`setup` L283–L302](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L283-L302)):
-1. Serial, przycisk, pin CS karty.
-2. Tablice FFT.
-3. Radio.
-4. Karta SD ([`sdMount` L68](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L68-L77)): tworzy `/szerszen.csv` z nagłówkiem i katalog `/nagrania`. Bez karty węzeł działa dalej, tylko nic nie zapisuje.
-5. Bufor nagrań w PSRAM.
-6. Mikrofon I2S: 16 kHz, słowo 32-bitowe z 24 bitami danych.
-7. Ramka STATUS do DOM, potem co godzinę.
-
-**Pętla** ([`loop` L316–L330](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L316-L330)):
-- przycisk;
-- detektor;
-- zapis nagrania;
-- status;
-- komendy Serial.
-
-**Detektor szerszenia (TinyML)**
-
-- [`hornet_detector.h`](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h) liczy cechy z dźwięku:
-  - ramki po 2048 próbek z przesunięciem 1024, okno Hanna;
-  - FFT radix-2 z gotowymi tablicami współczynników ([L34](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h#L34-L52));
-  - widmo uśrednione z 16 ramek, czyli ok. 1 s, daje 64 cechy ([`features` L118–L144](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h#L118-L144)).
-- Cechy:
-  - profil harmoniczności dla częstotliwości podstawowej 85–320 Hz, bo szerszeń brzęczy niżej niż pszczoła ([`comb` L64](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h#L64-L73));
-  - kształt widma w 12 pasmach;
-  - udział pasma 60–2000 Hz;
-  - zmienność głośności.
-- Klasyfikator: sieć MLP 64-64-32-3 z ReLU i softmax ([`mlp` L81–L90](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/hornet_detector.h#L81-L90)). Daje 3 klasy: inne / pszczoła / szerszeń.
-  - Wagi są w [`hornet_model.h`](vespaguard_ul_szerszen/hornet_model.h), ok. 6,3 tys. parametrów typu float.
-  - Plik generuje skrypt treningowy [`ml/hornet/export.py`](ml/hornet/export.py) na podstawie modelu wytrenowanego w scikit-learn. Cały proces opisują [4.6](#46-model-ml--trening) i [`docs/model_ml.md`](docs/model_ml.md).
-- Obliczenia na ESP32-S3 trwają ok. 13 ms na każdą sekundę dźwięku.
-- Kod nie korzysta z żadnych bibliotek ML i liczy dokładnie to samo co skrypt treningowy.
-
-**Decyzja o alarmie** ([`pollDetector` L167–L198](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L167-L198)). Alarm idzie, gdy:
-- p(szerszeń) ≥ 0,70 w **3 z 5** ostatnich okien (ok. 5 s);
-- szerszeń jest słyszalny **w bieżącym oknie**, żeby nie było spóźnionego alarmu po ucichnięciu;
-- minęło co najmniej 10 s od poprzedniego alarmu ([`sendAlarm` L248](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L248-L257)).
-
-Progi są w [L33–L34](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L33-L34).
-
-**Niezawodna wysyłka**
-- UL czeka na ACK do 4 s i ponawia maksymalnie 3 razy z losową przerwą ([`tryOnce` L212–L231](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L212-L231), [`sendReliable` L238](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L238-L246)).
-- Pilnuje budżetu 1% czasu nadawania, czyli 36 s na godzinę ([`dutyAllows` L206](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L206-L209)).
-
-**Karta SD: dane i nagrania**
-- **`/szerszen.csv`:** jeden wiersz co ok. 1 s: `czas_ms, p_inne, p_pszczola, p_szerszen, poziom_db, trafienia, alarm` ([`sdLog` L79](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L79-L86)). Plik rośnie o ok. 130 kB/h. `czas_ms` liczy od włączenia, bo węzeł nie ma zegara czasu rzeczywistego.
-- **Nagrania przy wykryciu:**
-  - bufor kołowy w PSRAM trzyma ostatnie 12 s dźwięku ([`ringPush` L90](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L90-L99));
-  - przy alarmie UL dogrywa 4 s ([`recTrigger` L102](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L102-L109));
-  - potem zapisuje `/nagrania/alarm_NNNN.wav` ([`recPoll` L122–L144](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L122-L144), nagłówek WAV w [L111](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L111-L119)).
-  - Plik ma 8 s przed i 4 s po wykryciu, 16 kHz, mono, 16 bit, ok. 375 kB. Zapis trwa ok. 1,6 s.
-  - Do nagrań idzie mniejsze wzmocnienie niż do modelu (`REC_SHIFT`), żeby głośne dźwięki się nie przesterowały.
-- **Pobieranie przez USB bez wyjmowania karty:** komendy `lista` i `pobierz <plik>` ([`sendFile` L147](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L147-L156)). Na PC służy do tego skrypt [`pobierz_sd.py`](pobierz_sd.py).
-
-**Komendy Serial** ([L266–L281](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L266-L281)): `alarm`, `status`, `reset`, `sd`, `nagraj`, `lista`, `pobierz <plik>`, `zrzut`. Przycisk na płytce (GPIO21) też wysyła alarm, co służy jako plan B na pokazie.
-
-### 4.4 Węzeł domowy – [`vespaguard_dom_demo.ino`](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino)
-
-- **Odbiór ramek** ([`onFrame` L327–L375](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L327-L375)):
-  - **najpierw ACK**, potem reszta, bo UL czeka tylko kilka sekund;
-  - odrzucanie duplikatów po `seq`;
-  - przy alarmie: wiadomość na Telegram i zdarzenie do backendu;
-  - przy statusie: zapamiętanie baterii i stanu.
-- **Telegram** ([`telegramTask` L145–L182](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L145-L182)):
-  - osobne zadanie FreeRTOS na rdzeniu 0 z kolejką wiadomości;
-  - wysyłka po HTTPS trwa 1–2 s i nie blokuje pętli radiowej, więc ACK nigdy się nie spóźnia;
-  - ponawianie z narastającą przerwą;
-  - automatyczne ponowne łączenie z Wi-Fi;
-  - obsługa komend `/status` i `/help` przez `getUpdates` ([`pollTelegram` L120](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L120-L142)).
-- **Backend** ([L184–L315](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L184-L315)). DOM jest bramką dla wszystkich uli i działa według specyfikacji API od zespołu backendu:
-  - ID ula to `VG-%04u` od numeru węzła ([`hiveId` L203](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L203-L207));
-  - rejestracja: `POST /api/hives`, gdzie 409 też oznacza sukces ([`bRegister` L230](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L230-L242));
-  - heartbeat co 5 min z RSSI i baterią, tylko dla uli słyszanych w ostatnich 90 min, żeby martwy ul był w aplikacji „offline”;
-  - `alert:true` od razu po alarmie, ponawiany do skutku;
-  - `alert:false` po 10 min ciszy;
-  - przy 404 ponowna rejestracja i jedna ponowna próba, bo backend może stracić dane po restarcie ([`bSend` L244–L275](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L244-L275));
-  - osobne zadanie z timeoutem 60 s, żeby wolna odpowiedź serwera nie blokowała Telegrama (pierwsza wersja backendu na darmowym hostingu usypiała się i budziła 30–60 s) ([`backendTask` L278–L315](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_dom_demo/vespaguard_dom_demo.ino#L278-L315)).
-- **Komenda testowa `sim alarm`:** udaje alarm bez radia, żeby sprawdzić sam Telegram. Nie trafia do backendu.
-
-### 4.5 Narzędzia na PC
-
-| Plik | Do czego |
-|---|---|
-| [`monitor.py`](monitor.py) | podgląd obu płytek w jednym oknie, kolory, automatyczne ponowne łączenie po resecie, Enter = ręczny alarm |
-| [`pobierz_sd.py`](pobierz_sd.py) | pobranie CSV i nagrań z karty SD przez USB |
-| [`dzwieki_testowe/`](dzwieki_testowe/) | syntetyczne dźwięki (pszczoła ok. 235 Hz, szerszeń ok. 110 Hz, szum) z generatorem `gen.py` i testem `playtest.py` |
-
-### 4.6 Model ML – trening
-
-Autor: Jakub Żak (magyar). Pełny opis danych, cech, architektury, wyników i ograniczeń: [`docs/model_ml.md`](docs/model_ml.md).
-
-- **Dane:**
-  - syntetyczne sceny ([`ml/hornet/gen.py`](ml/hornet/gen.py)): szerszeń z f0 95–150 Hz, pszczoły z f0 180–290 Hz, kilkanaście rodzajów tła;
-  - symulacja odtwarzania z głośnika, pogłosu pokoju i mikrofonu ESP32;
-  - prawdziwe nagrania szerszenia z projektu DAFA.
-- **Cechy:** [`ml/hornet/feat.py`](ml/hornet/feat.py) liczy dokładnie to samo co `hornet_detector.h` na płytce.
-- **Trening:** MLP 64-64-32-3 w scikit-learn ([`train.py`](ml/hornet/train.py), [`fit.py`](ml/hornet/fit.py)).
-- **Testy:**
-  - na prawdziwym nagraniu spoza treningu ([`evalreal.py`](ml/hornet/evalreal.py));
-  - fałszywe alarmy na długich nagraniach „nie-szerszeń” ([`evalneg.py`](ml/hornet/evalneg.py)).
-- **Eksport:** [`export.py`](ml/hornet/export.py) zapisuje wagi do `hornet_model.h` i tworzy wektor testowy.
-- **Zgodność:** [`tools/parity.cpp`](tools/parity.cpp) sprawdza, że kod C na płytce daje te same wyniki co Python.
-- **Test bez płytki:** [`pc_test/`](pc_test/) uruchamia ten sam model na PC, z mikrofonu albo z pliku.
-
-### 4.7 Backend i aplikacja mobilna
-
-Autor: Antoni Pokrzywa.
-
-- **Backend** ([`app/worker/`](app/worker/)):
-  - Cloudflare Workers + baza D1, schemat w [`migrations/`](app/worker/migrations/), logika w [`src/index.js`](app/worker/src/index.js);
-  - endpointy dla węzłów (rejestracja, heartbeat, zdarzenia) są otwarte i bez sekretów;
-  - odczyt i edycja uli oraz potwierdzanie alarmów wymagają zalogowania;
-  - opis API: [`app/worker/API.md`](app/worker/API.md).
-- **Węzeł domowy** jest klientem tego API, patrz [4.4](#44-węzeł-domowy--vespaguard_dom_demoino). Backend uznaje ul za offline po 10 min bez danych, więc DOM wysyła heartbeat co 5 min.
-- **Aplikacja mobilna** ([`app/mobile/`](app/mobile/)):
-  - Expo / React Native: lista uli ze statusem, baterią i sygnałem oraz dziennik wykryć;
-  - odświeżanie co 5 s ([`App.js`](app/mobile/App.js), klient API w [`api.js`](app/mobile/api.js)).
+Ostatni krok sprawdza, że kod w C liczy to samo co Python (wynik porównuje się z `ml/hornet/test_dafa2_ref.txt`). Ziarna losowości są stałe, więc trening daje powtarzalny wynik. Model można też sprawdzić bez płytki: [`pc_test/vespaguard_pc_test.py`](pc_test/vespaguard_pc_test.py) uruchamia ten sam detektor na komputerze, z mikrofonu albo z pliku audio (opis w [`pc_test/INSTRUKCJA.txt`](pc_test/INSTRUKCJA.txt)).
 
 ---
 
-## 5. Testy i wyniki
+## 5. Jak działa oprogramowanie
+
+### 5.1. Węzeł przy ulu
+
+Po starcie ([`setup()`, `vespaguard_ul_szerszen.ino:283`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L283-L314)) program uruchamia radio, montuje kartę SD ([`sdMount()`, `:68`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L68-L77)), rezerwuje w PSRAM bufor na ostatnie 12 s dźwięku i włącza interfejs I2S z częstotliwością próbkowania 16 kHz. Pętla główna ([`loop()`, `:316`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L316-L330)) działa bez przerwy, bo węzeł nie przechodzi w uśpienie. Co 32 ms odczytuje blok próbek i przekazuje go do detektora oraz do bufora nagrań ([`pollDetector()`, `:167`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L167-L198)). Raz na godzinę wysyła ramkę STATUS ([`sendStatus()`, `:259`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L259-L264)).
+
+**Decyzja o alarmie.** Pojedynczy wynik może być błędny, np. gdy obok przeleci inny owad, dlatego program bierze pod uwagę pięć ostatnich okien. Alarm jest wysyłany, gdy w co najmniej trzech z nich prawdopodobieństwo szerszenia wynosi co najmniej 0,70, szerszeń jest słyszalny w bieżącym oknie i od poprzedniego alarmu minął odstęp `ALARM_MIN_GAP_MS` ([`:28-34`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L28-L34)). Warunek bieżącego okna zapobiega spóźnionym alarmom, gdy szerszeń już odleciał.
+
+```cpp
+// vespaguard_ul_szerszen.ino:180-197
+histP[histPos] = detector.p[2];
+histPos = (histPos + 1) % HISTORY;
+int hits = 0; float sum = 0;
+for (int i = 0; i < HISTORY; i++) if (histP[i] >= HORNET_P) { hits++; sum += histP[i]; }
+...
+bool alarm = !(hits < HITS_NEEDED || detector.p[2] < HORNET_P);
+sdLog(hits, alarm);
+if (!alarm) return false;  // alarm tylko, gdy szerszen slychac TERAZ
+a = proto::Alarm{proto::THREAT_HORNET, (uint8_t)(sum / hits * 100), (uint8_t)hits, (uint8_t)HISTORY};
+```
+
+**Karta SD.** Co sekundę program dopisuje do pliku `/szerszen.csv` wiersz `czas_ms, p_inne, p_pszczola, p_szerszen, poziom_db, trafienia, alarm` ([`sdLog()`, `:79`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L79-L86)). Czas liczony jest od włączenia, bo węzeł nie ma zegara czasu rzeczywistego. Przy alarmie zapisuje dodatkowo nagranie `/nagrania/alarm_NNNN.wav` z bufora kołowego w PSRAM: 8 s sprzed wykrycia i 4 s po nim, 16 kHz, mono, ok. 375 kB ([`recTrigger()`, `:102`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L102-L109), [`recPoll()`, `:122`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L122-L144)). Nagrania mają mniejsze wzmocnienie niż sygnał dla modelu (`REC_SHIFT`), żeby głośne dźwięki się nie przesterowały. Brak karty nie zatrzymuje pracy węzła.
+
+**Komendy serwisowe** przez port szeregowy ([`:266`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L266-L281)): `alarm`, `status`, `reset`, `sd`, `nagraj`, `lista`, `pobierz <plik>`, `zrzut`. Z komend `lista` i `pobierz` korzysta skrypt `pobierz_sd.py`.
+
+### 5.2. Model wykrywania szerszenia
+
+Zamiast dużej sieci konwolucyjnej, która analizuje cały spektrogram, użyliśmy małej sieci MLP. Na jej wejście trafiają cechy akustyczne liczone wprost z widma. Cały detektor (FFT, cechy, sieć) jest w pliku [`hornet_detector.h`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h) i nie korzysta z żadnych bibliotek ML. Obliczenia dla jednego okna zajmują na ESP32-S3 ok. 13 ms.
+
+**Cechy.** Detektor dzieli sygnał na ramki po 2048 próbek (128 ms), przesuwane co pół ramki. Dla każdej ramki liczy FFT z oknem Hanna ([`frame()`, `hornet_detector.h:105`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L105-L116), [`fft()`, `:34`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L34-L52)) i uśrednia widmo z 16 ramek, czyli z ok. 1 s. Z tego widma wyznacza 64 cechy ([`features()`, `:118`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L118-L143)):
+
+- profil harmoniczności: dla 24 kandydatów na częstotliwość podstawową od 85 do 320 Hz sprawdza, na ile prążki harmoniczne wystają ponad tło, w dwóch wariantach – od pierwszej i od drugiej harmonicznej ([`comb()`, `:64`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L64-L73)). Drugi wariant działa także wtedy, gdy głośnik albo mikrofon wytnie najniższy ton;
+- maksimum obu profili, czyli jak wyraźny jest dźwięk harmoniczny;
+- rozkład energii w 12 pasmach od 62,5 Hz do 2 kHz;
+- udział tego pasma w całej energii sygnału oraz zmienność głośności między ramkami, która odróżnia ciągłe brzęczenie od mowy, muzyki i stuków.
+
+Druga harmoniczna szerszenia (ok. 230 Hz) wypada tam, gdzie podstawa pszczoły. Rozstrzygają nieparzyste harmoniczne szerszenia (ok. 115, 345, 575 Hz), których pszczoła nie wytwarza.
+
+**Sieć.** Dwie warstwy ukryte (64 i 32 neurony, ReLU) i wyjście softmax z trzema klasami: *inne*, *pszczoła*, *szerszeń* ([`mlp()`, `:81`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L81-L90)). Sieć ma 6339 parametrów (ok. 25 kB). Wagi oraz średnie i odchylenia cech do standaryzacji są w [`hornet_model.h`](vespaguard_ul_szerszen/hornet_model.h), który generuje skrypt `ml/hornet/export.py`.
+
+**Dane i trening.** Prawdziwych nagrań szerszeni jest mało, a projekt trwał jesienią, poza ich sezonem, więc nie mogliśmy nagrać własnych. Model uczyliśmy na ok. 18 tys. syntetycznych okien i jednym publicznym nagraniu szerszenia azjatyckiego (projekt DAFA). Drugie nagranie z tego źródła służyło wyłącznie do testu. Generator [`ml/hornet/gen.py`](ml/hornet/gen.py) tworzy sceny trzech klas: szerszenia (95–150 Hz, zawis, przelot, często z pszczołami w tle), pszczół (180–290 Hz, od pojedynczych owadów po gwar przy wylocie) i kilkunastu innych dźwięków, m.in. mowy, muzyki, suszarki, silnika, wiatru i brumu sieci. Każda scena przechodzi przez symulację toru „głośnik – pokój – mikrofon ESP32”: filtrację typową dla głośnika telefonu, laptopa lub głośnika Bluetooth, pogłos, szum i kwantyzację do 16 bitów. Cechy w Pythonie liczy [`ml/hornet/feat.py`](ml/hornet/feat.py) tym samym algorytmem co płytka, a trening (scikit-learn, Adam) robi [`fit.py`](ml/hornet/fit.py). Pełny opis jest w [`docs/model_ml.md`](docs/model_ml.md).
+
+### 5.3. Komunikacja LoRa
+
+Oba węzły łączą się bezpośrednio (LoRa punkt–punkt, biblioteka RadioLib), bez LoRaWAN i bez osobnej bramki. Parametry radia są zdefiniowane w jednym miejscu:
+
+```cpp
+// lora_radio.h:12-19
+constexpr float FREQ_MHZ = 868.1;   // podpasmo 868,0–868,6 MHz: limit 1%, moc do 14 dBm
+constexpr float BW_KHZ = 125.0;
+constexpr uint8_t SF = 7;
+constexpr uint8_t CR = 5;           // 4/5
+constexpr uint8_t SYNC_WORD = 0x12; // prywatna sieć
+constexpr int8_t POWER_DBM = 14;
+constexpr uint16_t PREAMBLE = 8;
+constexpr float TCXO_V = 1.8;
+```
+
+W tym podpaśmie można nadawać z mocą 14 dBm przez najwyżej 1% czasu, czyli 36 s na godzinę. Ramka alarmowa przy SF7 nadaje się ok. 40 ms, a program i tak pilnuje limitu ([`dutyAllows()`, `vespaguard_ul_szerszen.ino:206`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L206-L209)). Na czas nadawania [`lora::send()`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/lora_radio.h#L43-L54) odpina przerwanie odbioru, żeby koniec nadawania nie udawał odebranej ramki.
+
+Format ramki jest zdefiniowany w [`protocol.h`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/protocol.h#L13-L65):
+
+| Pole | Bajty | Opis |
+|---|---|---|
+| MAGIC | 1 | stała 0xB5, odrzuca obce pakiety |
+| typ | 1 | 1 – ALARM, 2 – STATUS, 3 – HEARTBEAT, 4 – ACK |
+| nr węzła | 1 | `NODE_ID` nadawcy |
+| nr kolejny | 1 | `seq`, pozwala wykryć powtórzone ramki |
+| długość | 1 | liczba bajtów danych |
+| dane | 0–16 | ALARM: rodzaj zagrożenia, pewność [%], liczba trafień i okien; STATUS: napięcie akumulatora, tryb pracy, stan rodziny, temperatura |
+| CRC16 | 2 | suma kontrolna CRC16-CCITT ([`crc16()`, `:67`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/protocol.h#L67-L74)) |
+
+Każda ramka ALARM i STATUS musi zostać potwierdzona. Węzeł przy ulu czeka na ACK do 4 s, a jeśli go nie dostanie, ponawia wysyłkę, maksymalnie trzy razy, z losową przerwą 100–600 ms ([`tryOnce()`, `:212`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L212-L231), [`sendReliable()`, `:238`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L238-L246)). Dzięki numerowi kolejnemu węzeł domowy odrzuca duplikat, gdy zgubi się samo potwierdzenie.
+
+### 5.4. Węzeł domowy
+
+Węzeł domowy odbiera ramki LoRa, odsyła potwierdzenia i przekazuje informacje dalej przez Wi-Fi. ACK jest wysyłany od razu po odebraniu ramki, przed jakąkolwiek komunikacją z internetem, bo ul czeka na niego tylko kilka sekund ([`onFrame()`, `vespaguard_dom_demo.ino:327`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L327-L375)). Wysyłka przez HTTPS trwa 1–2 s, dlatego Telegram i backend są obsługiwane w osobnych zadaniach FreeRTOS na drugim rdzeniu, z kolejkami wiadomości.
+
+- **Telegram** ([`telegramTask()`, `:145`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L145-L182)): nieudane wysyłki są ponawiane z rosnącą przerwą, a po zerwaniu Wi-Fi węzeł łączy się ponownie. Co kilka sekund odpytuje Bot API o komendy `/status` i `/help` ([`pollTelegram()`, `:120`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L120-L142)). Wysyła też ostrzeżenie, gdy poziom akumulatora spadnie poniżej 20% albo przez 90 minut nie przyjdzie żadna ramka z ula ([`checkWatchdog()`, `:377`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L377-L382)).
+- **Backend** ([`:184-315`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L184-L315)): węzeł domowy jest bramką dla wszystkich uli. Rejestruje każdy ul (`POST /api/hives`, odpowiedź 409 też oznacza sukces), co 5 minut wysyła heartbeat z poziomem akumulatora i siłą sygnału dla uli słyszanych w ostatnich 90 minutach, a po alarmie zgłasza zdarzenie `alert:true`, ponawiane do skutku. Po 10 minutach ciszy wysyła `alert:false`. Przy odpowiedzi 404 rejestruje ul ponownie i powtarza żądanie ([`bSend()`, `:244`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_dom_demo/vespaguard_dom_demo.ino#L244-L275)).
+
+Przykładowe powiadomienie:
+
+```
+ALARM #3: szerszeń przy ulu VG-0001!
+Pewność: 86%, wykrycia: 4 z 5 okien.
+Sygnał LoRa: -71 dBm
+```
+
+### 5.5. Backend i aplikacja
+
+Backend ([`app/worker/src/index.js`](https://github.com/bilusss/vespaguard/blob/b9d2888/app/worker/src/index.js)) działa na Cloudflare Workers z bazą D1 (schemat w [`app/worker/migrations/`](app/worker/migrations/)). Czas zdarzeń nadaje serwer, więc węzły nie potrzebują zegara. Endpointy dla węzłów (rejestracja, heartbeat, zdarzenia) są otwarte, a odczyt i edycja uli wymagają zalogowania. Hasła są przechowywane jako skróty PBKDF2. Ul jest uznawany za niedostępny po 10 minutach bez danych, a alarm wygasa sam 5 minut po ostatnim zdarzeniu `alert:true` ([`hiveJson()`, `:159`](https://github.com/bilusss/vespaguard/blob/b9d2888/app/worker/src/index.js#L159-L180)); oba czasy ustawia się w `wrangler.jsonc`.
+
+Aplikacja ([`app/mobile/App.js`](https://github.com/bilusss/vespaguard/blob/b9d2888/app/mobile/App.js)) jest napisana w Expo (React Native) i działa na telefonie oraz w przeglądarce. Pokazuje listę uli ze stanem, poziomem akumulatora i sygnałem oraz dziennik wykryć, a dane odświeża co 5 s. Przy aktywnym alarmie użytkownik może przesunięciem przycisku zgłosić, że się nim zajmuje ([`Claim`, `:102`](https://github.com/bilusss/vespaguard/blob/b9d2888/app/mobile/App.js#L102-L146)), co widzą pozostali opiekunowie pasieki.
+
+---
+
+## 6. Testy i wyniki
+
+Układ składaliśmy etapami i sprawdzaliśmy każdy element osobno: najpierw same płytki i łączność LoRa, potem mikrofon (poziom dźwięku w Serial Plotter i ton z generatora), kartę SD, a na końcu tor zasilania, najpierw bez XIAO, a potem z nim.
 
 | Test | Wynik |
 |---|---|
-| LoRa UL → DOM, odległość ok. 20 cm | ACK w pierwszej próbie po 77–80 ms, RSSI −7…−29 dBm, SNR ok. 12–13 dB |
+| LoRa ul → dom, ok. 20 cm | ACK w pierwszej próbie po 77–80 ms, RSSI −7…−29 dBm, SNR ok. 12–13 dB |
 | Ręczny alarm → Telegram | wiadomość po ok. 1,2–1,7 s |
-| Syntetyczna pszczoła / szerszeń / szum z głośnika | pszczoła: p = 0,99–1,00 (bez alarmu); szerszeń: p = 1,00, alarm po ok. 3 s; szum: „inne” 1,00 (bez alarmu) |
-| Szerszeń z YouTube (telefon przy mikrofonie) | p = 0,60–1,00, alarmy dotarły na Telegram; nagranie pszczół rozpoznane jako pszczoła, bez alarmu |
+| Syntetyczna pszczoła / szerszeń / szum z głośnika | pszczoła p = 0,99–1,00 bez alarmu; szerszeń p = 1,00, alarm po ok. 3 s; szum „inne” 1,00 bez alarmu |
+| Nagranie szerszenia odtwarzane przy mikrofonie | p = 0,60–1,00, alarmy dotarły na Telegram; nagranie pszczół rozpoznane jako pszczoła, bez alarmu |
 | Alarm → backend | ul `VG-0001` zarejestrowany, heartbeat i zdarzenie `alert:true` zapisane (HTTP 201) |
 | Karta SD | CSV zapisywany co sekundę; nagranie 12 s zapisane w 1,6 s i odczytane na PC |
+| Obliczenia modelu | ok. 13 ms na okno 1 s |
+| Wodoszczelność obudów | 10 min pod prysznicem, ręcznik w środku bez zmiany masy |
 
-Zasięgu w terenie nie mierzyliśmy. Docelowa odległość to ok. 5 km w linii widzenia. Przy SF7 jest to na granicy możliwości; zapas daje SF9–SF10, kosztem dłuższego czasu nadawania.
+Wyniki modelu poza płytką (szczegóły w [`docs/model_ml.md`](docs/model_ml.md#wyniki-i-testy)):
+
+- na syntetycznym zbiorze testowym (ok. 3600 okien) model poprawnie klasyfikuje 89% okien; szerszeń jest wykrywany w 87% okien, a za szerszenia błędnie uznaje 2% okien z pszczołami i 5,5% okien z innymi dźwiękami;
+- na prawdziwym nagraniu szerszenia, którego model nie widział przy treningu, alarm był aktywny przez 93% czasu przy odtwarzaniu z głośnika Bluetooth i 73% bez głośnika. Przez głośnik telefonu, który wycina niskie tony, tylko 13%, dlatego do testów potrzebny jest głośnik z basem;
+- fałszywe alarmy zdarzały się najczęściej przy muzyce i odgłosie silnika, które również mają wyraźny szereg harmoniczny. Mowa, pszczoły, wiatr i brum sieci nie wywołały żadnego alarmu.
+
+Decyzja zapada po 3–5 s słyszalnego brzęczenia, a powiadomienie przychodzi ok. 1,5 s później, więc wymaganie powiadomienia w ciągu 2 minut jest spełnione z dużym zapasem. Sezon szerszeni skończył się przed ukończeniem prototypu, dlatego test z żywymi szerszeniami w pasiece planujemy w sezonie 2027. Zasięgu w terenie jeszcze nie mierzyliśmy; jeśli ul stoi daleko od domu, można zwiększyć SF do 9–10 na obu węzłach, kosztem dłuższego nadawania.
 
 ---
 
-## 6. Rozwiązania rozważane i odrzucone
+## 7. Bilans energetyczny
+
+Bilans policzyliśmy na podstawie danych katalogowych, w trzech wariantach (pełne obliczenia: [`docs/bilans_energii.md`](docs/bilans_energii.md)). Węzeł działa cały czas, bez usypiania. Najwięcej energii zużywa ESP32-S3 z pracującym procesorem (ok. 27–50 mA), dalej radio SX1262 w trybie nasłuchu (ok. 4,6 mA) i karta SD. Nadawanie LoRa pobiera ok. 90 mA, ale trwa ok. 40 ms na ramkę, więc w skali doby jest pomijalne.
+
+| Wariant | Średni prąd | Energia na dobę | Praca bez słońca (3 ogniwa) |
+|---|---|---|---|
+| optymistyczny | 32 mA | 4,6 Wh | ok. 6 dób |
+| nominalny | 41 mA | 5,9 Wh | ok. 5 dób |
+| pesymistyczny | 75 mA | 10,7 Wh | ok. 3 doby |
+
+Czas pracy bez słońca liczyliśmy dla trzech ogniw 18650, z których wykorzystujemy ok. 80% pojemności (ok. 29 Wh). Panel 10 W daje według średnich miesięcznych dla Krakowa od ok. 9,8 Wh na dobę w grudniu do ok. 36 Wh w lipcu, po uwzględnieniu sprawności ładowania i strat. Pokrywa więc zużycie nominalne przez cały rok, a w sezonie szerszeni, od lipca do października, daje kilkukrotnie więcej energii, niż węzeł potrzebuje.
+
+---
+
+## 8. Rozwiązania rozważane i ślepe zaułki
+
+### 8.1. Temat i koncepcja
 
 | Rozważane | Dlaczego odpadło |
 |---|---|
-| Duży model językowy (LLM) na mikrokontrolerze | Nie mieści się w pamięci i nie jest potrzebny. Do klasyfikacji dźwięku wystarcza MLP z kilkoma tysiącami wag. |
-| Wykrywanie po samej głośności (próg w dB ponad tło) | Działało ([`vespaguard_ul_demo`](vespaguard_ul_demo/)), ale reaguje na każde klaśnięcie i stuknięcie. Zostało jako wersja zapasowa na pokaz. |
-| Model „klaśnięcie” (MLP 12-16-8-1, cechy z jednej ramki 32 ms) | Trenowany na danych syntetycznych, dawał alarmy na zwykłe krótkie dźwięki. Służył do testów toru alarmowego ([`vespaguard_ul_tinyml`](vespaguard_ul_tinyml/)), zastąpił go model szerszenia. |
-| Wi-Fi w węźle przy ulu | Przy ulu zwykle nie ma Wi-Fi, a Wi-Fi zużywa dużo energii. Węzeł ma tylko LoRa, a DOM jest bramką. |
-| Biblioteka RadioLib 8.0.0 | Niezgodne API, zostaje 7.8.1. |
-| Ciągłe nagrywanie dźwięku na kartę | 32 kB/s, czyli ok. 2,7 GB na dobę, a do tego ciągłe obciążenie wspólnej z LoRa magistrali SPI. Zamiast tego CSV z wynikami i nagrania tylko przy wykryciu. |
-| Brak limitu alarmów (każde wykrycie = wiadomość) | Przy ciągłym buczeniu zalewa Telegram i zjada limit 1%. Zostało najwyżej 1 alarm na 10 s; docelowo planowane 30 min. |
-| Zasilanie modułu SD z 5 V | Moduł jest opisany jako 3V3 i nie ma stabilizatora, więc 5 V mogłoby uszkodzić kartę. |
-| Wiązanie płytek po numerze portu USB w narzędziach | Numery portów zmieniają się po każdym podłączeniu, więc płytki są rozpoznawane po adresie MAC. |
-| Weryfikacja certyfikatu HTTPS | Na razie `setInsecure()` (MVP). Do zrobienia: pakiet certyfikatów głównych. |
-| Inne tematy projektu (burza mózgów) | Rozważaliśmy kontrolę jakości wody w stawach hodowlanych, odstraszanie ptaków i czujnik poziomu wody w studni. Wybraliśmy ochronę uli i skonsultowaliśmy pomysł z pszczelarzem (p. Kądziołka). |
-| Pułapka zamiast ostrzegania | Na początku rozważana; skupiliśmy się na samym wczesnym ostrzeganiu. |
-| Ładowarka Adafruit bq25185 z jednym ogniwem | Tańsza, ale wymagała lutowania, nie miała stabilizowanego 3,3 V i jest dla paneli 5–7 V. Wybraliśmy Waveshare 16120 (panel 18 V, większy akumulator). Starszą wersję Waveshare (D) odrzuciliśmy przez duży pobór w spoczynku. |
+| Inne tematy z burzy mózgów: jakość wody w stawach hodowlanych, odstraszanie ptaków, poziom wody w studni | Wybraliśmy ochronę uli; pomysł skonsultowaliśmy z pszczelarzem. |
+| Pułapka na szerszenie | Skupiliśmy się na samym wczesnym ostrzeganiu pszczelarza. |
+| Ocena stanu rodziny (brak matki, rójka) | Publiczne zbiory nagrań z uli powstały z mikrofonem wewnątrz ula, a modele uczone na jednym ulu słabo działają na innych. Własnych etykiet nie zdobędziemy, więc odłożyliśmy ten pomysł; miejsce na tę informację zostało w ramce STATUS. |
+
+### 8.2. Zasilanie
+
+| Rozważane | Dlaczego odpadło |
+|---|---|
+| Ładowarka Adafruit bq25185 z jednym ogniwem | Tańsza, ale wymagała lutowania, nie miała stabilizowanego wyjścia 3,3 V i jest przeznaczona do paneli 5–7 V. Waveshare 16120 ma wszystko na płytce, obsługuje panel 18 V i większy akumulator. |
+| Starsza wersja Waveshare Solar Power Manager (D) | Duży pobór prądu w spoczynku. |
+| Zasilanie XIAO przez USB 5 V | Zastąpione bezpośrednim zasilaniem 3,3 V z modułu, bez kabla USB między obudowami. |
+| Zasilanie modułu karty SD z 5 V | Moduł jest przeznaczony do 3,3 V i nie ma stabilizatora. |
+
+### 8.3. Komunikacja i powiadomienia
+
+| Rozważane | Dlaczego odpadło |
+|---|---|
+| Wi-Fi w węźle przy ulu | W pasiece nie ma sieci, a moduł Wi-Fi pobiera kilka razy więcej prądu niż reszta układu. Węzeł ma tylko LoRa, a dom jest bramką. |
+| Przesyłanie dźwięku przez LoRa i analiza na serwerze | Limit 1% to ok. 36 s nadawania na godzinę, czyli kilka sekund skompresowanego dźwięku. Przez radio idą tylko zdarzenia i status. |
 | SMS przez modem GSM lub bramkę SMS | Modem w pasiece to większy pobór energii i karta SIM; Telegram jest darmowy i ma gotowe API botów. |
 | Platforma ThingsBoard | Zbyt rozbudowana jak na ten projekt; wystarczają Telegram i lekki backend. |
-| Backend na darmowym planie Render | Serwer usypiał się i budził nawet minutę; przenieśliśmy go na Cloudflare Workers. |
+| Backend na darmowym planie Render | Serwer usypiał się i budził nawet minutę. Węzeł domowy dostał na to osobne zadanie z długim limitem czasu, a backend przenieśliśmy na Cloudflare Workers + D1. |
+| Brak limitu alarmów (każde wykrycie = wiadomość) | Przy ciągłym brzęczeniu zalewało Telegram i zużywało limit czasu nadawania. Został odstęp między alarmami. |
+| Biblioteka RadioLib 8.0 | Zmienione API, kod się nie kompiluje; zostaliśmy przy 7.8.1. |
 
-Rozwiązania rozważane w części ML są opisane szerzej w [`docs/model_ml.md`](docs/model_ml.md#rozważane-rozwiązania-które-odpadły). Są tam m.in.:
-- przesyłanie dźwięku przez LoRa;
-- CNN w TensorFlow Lite / Edge Impulse;
-- publiczne zbiory nagrań z ula;
-- ocena stanu rodziny (autoenkoder).
+### 8.4. Wykrywanie i model
+
+| Rozważane | Dlaczego odpadło |
+|---|---|
+| Duży model (np. językowy) na płytce | Nie mieści się w pamięci i nie jest potrzebny; do klasyfikacji dźwięku wystarcza MLP z kilkoma tysiącami wag. |
+| Alarm po przekroczeniu progu głośności | Działał ([`vespaguard_ul_demo/`](vespaguard_ul_demo/)), ale reagował na każde klaśnięcie i stuknięcie. Został jako wersja zapasowa. |
+| Model „klaśnięcie” (MLP 12-16-8-1, [`vespaguard_ul_tinyml/`](vespaguard_ul_tinyml/)) | Posłużył do sprawdzenia całego toru TinyML – LoRa – Telegram. Uczony tylko na danych syntetycznych, na prawdziwym mikrofonie nie rozpoznawał niczego. Wniosek przenieśliśmy do modelu szerszenia: prawdziwe nagrania w treningu, symulacja głośnika i mikrofonu, test na nagraniu spoza treningu. |
+| Pierwsza wersja detektora szerszenia tylko na danych syntetycznych | Nie wykryła prawdziwego szerszenia ani razu (był cichy i zagłuszony hałasem ulicy). Pomogło dodanie hałasu ulicznego i słabszego sygnału do danych, normalizacja cech i prawdziwe nagranie w treningu. |
+| Sceny z szerszeniem całkiem zagłuszonym przez tło | Model uczył się alarmować na sam szum. Ustawiliśmy minimalny poziom szerszenia względem tła. |
+| Mniejsza sieć 32-16 | Rzadziej myliła się na innych dźwiękach, ale wyraźnie gorzej wykrywała szerszenia odtwarzanego przez słaby głośnik. Została 64-32. |
+| Sieć konwolucyjna na spektrogramie (TensorFlow Lite, Edge Impulse) | Wymaga dużo danych, których nie mieliśmy, i znacznie większego modelu. |
+| Własne nagrania szerszeni | Projekt trwał poza sezonem szerszeni. Nagrania WAV zapisywane przez węzeł przy alarmach posłużą do douczenia. |
+| Ciągłe nagrywanie dźwięku na kartę | 32 kB/s, czyli ok. 2,7 GB na dobę, i ciągłe obciążenie magistrali SPI wspólnej z radiem. Zamiast tego CSV z wynikami i nagrania tylko przy wykryciu. |
+
+### 8.5. Narzędzia
+
+| Rozważane | Dlaczego odpadło |
+|---|---|
+| Rozpoznawanie płytek po numerze portu USB | Numery portów zmieniają się po każdym podłączeniu; `monitor.py` i `pobierz_sd.py` rozpoznają płytki po adresie MAC. |
 
 ---
 
-## 7. Ograniczenia i dalsze kroki
+## 9. Wkład członków zespołu
 
-- **Model** był uczony na jednym prawdziwym nagraniu szerszenia i danych syntetycznych. Szczegóły i plan douczenia: [`docs/model_ml.md`](docs/model_ml.md#ograniczenia).
-- **Model był testowany na nagraniach z głośnika,** nie na prawdziwych szerszeniach przy ulu. Nagrania WAV zapisywane przy alarmach posłużą do douczenia modelu.
-- **Bateria:** odczyt jest na sztywno (3800 mV, [L200](https://github.com/bilusss/vespaguard/blob/bcddfb4/vespaguard_ul_szerszen/vespaguard_ul_szerszen.ino#L200)). Brakuje pomiaru napięcia i trybów oszczędzania energii.
-- **Czas:** brak zegara czasu rzeczywistego w UL, więc CSV ma czas od włączenia.
-- **Zasięg:** nie był mierzony w terenie (patrz [5](#5-testy-i-wyniki)).
-- **Weryfikacja certyfikatu HTTPS** w DOM jest do zrobienia.
-
----
-
-## 8. Wkład uczestników
-
-Podział według cotygodniowych podsumowań zespołu (spotkania 1–9, 2.10–2.12.2026) i dokumentacji zespołu `VespaGuard_dokumentacja.pdf`. Każda osoba odpowiadała za jedną główną część systemu, a przy uruchamianiu prototypu (MVP) pracowali wszyscy.
+Każda osoba odpowiadała za jedną główną część systemu, a przy uruchamianiu prototypu pracowali wszyscy.
 
 | Osoba | Główna część | Wkład |
 |---|---|---|
-| Bartosz Łyczak | Kierownik projektu | Organizacja i nadzór nad pracą zespołu, propozycja tematu. Kontakt z pszczelarzem (p. Kądziołka) i spotkanie w pasiece, kontakt z dr. Grochotem. Przegląd gotowych modeli ML do analizy dźwięku z ula. Lutowanie i złożenie prototypu. Projekt interfejsu aplikacji i opis jej funkcji. Prezentacja biznesowa. |
-| Mateusz Wątor | Zakupy, uruchomienie sprzętu, dokumentacja | Karta projektu i notatki z burzy mózgów. Lista komponentów, sprawdzenie dostępności i zakupy. Diagram przepływu informacji. Pierwsze podłączenie podzespołów i pomiary, sprawdzenie paneli, kontakt z pszczelarzem. Naprawa mikrofonu (z Łukaszem Bilskim), zapasowa karta SD. Dokumentacja projektu. |
+| Bartosz Łyczak | Kierownik projektu | Organizacja i nadzór nad pracą zespołu, propozycja tematu. Kontakt z pszczelarzem i spotkanie w pasiece. Przegląd gotowych modeli ML do analizy dźwięku z ula. Lutowanie i złożenie prototypu. Projekt interfejsu aplikacji i opis jej funkcji. |
+| Mateusz Wątor | Zakupy, uruchomienie sprzętu, dokumentacja | Karta projektu i notatki z burzy mózgów. Lista komponentów, sprawdzenie dostępności i zakupy. Diagram przepływu informacji. Pierwsze podłączenie podzespołów i pomiary, sprawdzenie paneli, kontakt z pszczelarzem, debugowanie sprzętu. Wdrożenie zmian w węzłach. Dokumentacja techniczna. |
 | Jakub Żak | Audio i model ML | Bilans energetyczny ([`docs/bilans_energii.md`](docs/bilans_energii.md)). Przegląd zbiorów danych i plan TinyML. Testy komunikacji LoRa i Telegrama. Model testowy „klaśnięcie”, a potem model szerszenia: dane, cechy, trening, eksport do C, testy na sprzęcie ([`ml/`](ml/), [`pc_test/`](pc_test/), [`tools/`](tools/), [`docs/model_ml.md`](docs/model_ml.md)). |
-| Łukasz Bilski | Schemat, druk, integracja firmware | Schemat połączeń w KiCad i jego poprawki. Przegląd zbiorów danych. Druk obudów (prototyp i wersja końcowa). Debugowanie sprzętu: mikrofon (właściwe piny I2S, z Mateuszem Wątorem poprawienie lutu), karta SD. Test toru na modelu „klaśnięcie”. Wdrożenie modelu szerszenia w węźle przy ulu, zapis CSV i nagrań WAV, rozszerzenie komunikacji między płytkami i bramka do backendu. Repozytorium, narzędzia `monitor.py` i `pobierz_sd.py`. |
+| Łukasz Bilski | Schemat, druk, integracja firmware | Schemat połączeń w KiCad. Przegląd zbiorów danych. Druk obudów (prototyp i wersja końcowa). Debugowanie sprzętu. Test toru na modelu „klaśnięcie”. Wdrożenie modelu szerszenia w węźle przy ulu, zapis CSV i nagrań WAV, rozszerzenie komunikacji między płytkami i bramka do backendu. Repozytorium oraz narzędzia `monitor.py` i `pobierz_sd.py`. |
 | Bartłomiej Bieda | Zasilanie i obudowy | Układ ładowania akumulatora i zasilania (panel, Waveshare Solar Power Manager, ogniwa 18650). Projekt obudów 3D z myślą o wodoszczelności i przepuszczaniu dźwięku ([`obudowa/`](obudowa/)). Zabezpieczenie przed wilgocią: lakierowanie, uszczelnienie połączeń i pokrywy. Instrukcja montażu i test wodoszczelności. |
-| Antoni Pokrzywa | Komunikacja i aplikacja | Optymalizacja zużycia energii i wybór miejsca montażu przy ulu. Pierwsza wersja komunikacji LoRa między płytkami i powiadomień w Telegramie, połączenie LoRa z modelem, identyfikatory urządzeń. Backend (Cloudflare Workers + D1) i aplikacja do monitorowania uli ([`app/`](app/)), z poprawkami po uwagach prowadzącej (usuwanie alertów, logowanie). |
-
----
-
-## 9. Źródła
-
-- Seeed Studio XIAO ESP32-S3 – pierwsze kroki, pinout: https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/
-- Seeed Studio Wio-SX1262 with XIAO ESP32-S3 kit (piny LoRa na złączu B2B): https://wiki.seeedstudio.com/wio_sx1262_with_xiao_esp32s3_kit/
-- Arduino core for ESP32 (Espressif): https://github.com/espressif/arduino-esp32, dokumentacja: https://docs.espressif.com/projects/arduino-esp32/en/latest/
-- RadioLib (obsługa SX1262): https://github.com/jgromes/RadioLib
-- ArduinoJson: https://arduinojson.org/
-- arduino-cli: https://github.com/arduino/arduino-cli
-- Mikrofon Adafruit ICS-43434: https://www.adafruit.com/product/6049, karta katalogowa TDK: https://invensense.tdk.com/products/ics-43434/
-- ETSI EN 300 220-2 (pasmo 868 MHz, moc i limit czasu nadawania): https://www.etsi.org/deliver/etsi_en/300200_300299/30022002/03.02.01_60/en_30022002v030201p.pdf
-- Telegram Bot API: https://core.telegram.org/bots/api
-- Bambu Studio (druk obudowy): https://github.com/bambulab/BambuStudio
-- API backendu VespaGuard: [`app/worker/API.md`](app/worker/API.md); Cloudflare Workers: https://developers.cloudflare.com/workers/, D1: https://developers.cloudflare.com/d1/
-- Expo: https://docs.expo.dev/
-- scikit-learn (trening MLP): https://scikit-learn.org/
-- Nagrania szerszenia (projekt DAFA): https://github.com/Barrois/Detecteur-ESP32-Cam-Blob-Detector
-- Pozostałe źródła części ML (literatura, zbiory danych): [`docs/model_ml.md`](docs/model_ml.md#źródła)
+| Antoni Pokrzywa | Komunikacja i aplikacja | Optymalizacja zużycia energii i wybór miejsca montażu przy ulu. Pierwsza wersja komunikacji LoRa między płytkami i powiadomień w Telegramie, połączenie LoRa z modelem, identyfikatory urządzeń. Backend (Cloudflare Workers + D1) i aplikacja do monitorowania uli ([`app/`](app/)), z usuwaniem alertów i logowaniem. |

@@ -51,7 +51,7 @@ def features(Pacc, E):
     L = 10 * np.log10(Pavg[: KMAX + 1] + 1e-6)
     c1 = np.array([comb(L, f, 1) for f in F0])
     c2 = np.array([comb(L, f, 2) for f in F0])
-    v = list(c1 - np.median(c1)) + list(c2 - np.median(c2)) + [c1.max(), c2.max()]
+    v = list(c2 - np.median(c2)) + [c1.max(), c2.max()]          # 40 cech, jak feat.py / hornet_detector.h
     k = np.arange(1, KMAX + 1)
     f = k * DF
     Eb = np.array([10 * np.log10(Pavg[k[(f >= EDGES[b]) & (f < EDGES[b + 1])]].sum() + 1e-6) for b in range(12)])

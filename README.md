@@ -82,7 +82,7 @@ Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_
   - ACK wraca w ok. 80 ms;
   - do 3 prób, limit 1% czasu nadawania (EU868).
 - Dom: Telegram w osobnym wątku, więc ACK wychodzi od razu. Powiadomienie przychodzi w ok. 1,5 s.
-- Model szerszenia (MLP 64-64-32-3) na ESP32-S3: wynik co 1 s, obliczenia ok. 13 ms. Alarm gdy:
+- Model szerszenia (MLP 40-64-32-3) na ESP32-S3: wynik co 1 s, obliczenia ok. 13 ms. Alarm gdy:
   - szerszeń ma p ≥ 0,70 w 3 z 5 ostatnich sekund;
   - szerszeń jest słyszalny w bieżącej sekundzie;
   - od poprzedniego alarmu minęło co najmniej 10 s.
@@ -119,7 +119,7 @@ Bambu Studio: Bambu ABS, Shrinkage XY 99,4%, Textured PEI, 4 ścianki, gyroid 15
 7. Wysyła ramkę STATUS do domu z ACK. Potem wysyła ją co godzinę.
 8. W pętli:
    - czyta po 32 ms dźwięku do bufora nagrań i do modelu;
-   - co ok. 1 s liczy cechy (FFT 2048 → 64 cechy) i uruchamia MLP, który ocenia: inne / pszczoła / szerszeń;
+   - co ok. 1 s liczy cechy (FFT 2048 → 40 cech) i uruchamia MLP, który ocenia: inne / pszczoła / szerszeń;
    - wynik wypisuje na Serial i dopisuje wiersz do CSV.
 9. Przy wykryciu szerszenia:
    - zaczyna nagranie;

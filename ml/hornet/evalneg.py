@@ -9,7 +9,7 @@ tot=[]
 for f in sorted(set(gen.OTHERS)|{gen.bees},key=lambda f:f.__name__):
     a=[]
     for i in range(15):
-        x=gen.to_mic(gen.playback_chain(f(n)),gen.U(10,40))
+        x=gen.to_mic(gen.channel_aug(f(n)),gen.U(10,40))
         W=feat.signal_windows(x); p=m.predict_proba((np.array([w[0] for w in W])-mu)/sd)[:,2]>0.7
         al=[p[max(0,j-4):j+1].sum()>=3 for j in range(len(p))]
         a.append(np.mean(al))

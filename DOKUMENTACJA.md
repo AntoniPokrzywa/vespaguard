@@ -238,20 +238,22 @@ a = proto::Alarm{proto::THREAT_HORNET, (uint8_t)(sum / hits * 100), (uint8_t)hit
 
 ### 5.2. Model wykrywania szerszenia
 
-Zamiast dużej sieci konwolucyjnej, która analizuje cały spektrogram, użyliśmy małej sieci MLP. Na jej wejście trafiają cechy akustyczne liczone wprost z widma. Cały detektor (FFT, cechy, sieć) jest w pliku [`hornet_detector.h`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h) i nie korzysta z żadnych bibliotek ML. Obliczenia dla jednego okna zajmują na ESP32-S3 ok. 13 ms.
+Zamiast dużej sieci konwolucyjnej, która analizuje cały spektrogram, użyliśmy małej sieci MLP. Na jej wejście trafiają cechy akustyczne liczone wprost z widma. Cały detektor (FFT, cechy, sieć) jest w pliku [`hornet_detector.h`](vespaguard_ul_szerszen/hornet_detector.h) i nie korzysta z żadnych bibliotek ML. Obliczenia dla jednego okna zajmują na ESP32-S3 ok. 13 ms.
 
-**Cechy.** Detektor dzieli sygnał na ramki po 2048 próbek (128 ms), przesuwane co pół ramki. Dla każdej ramki liczy FFT z oknem Hanna ([`frame()`, `hornet_detector.h:105`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L105-L116), [`fft()`, `:34`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L34-L52)) i uśrednia widmo z 16 ramek, czyli z ok. 1 s. Z tego widma wyznacza 64 cechy ([`features()`, `:118`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L118-L143)):
+**Cechy.** Detektor dzieli sygnał na ramki po 2048 próbek (128 ms), przesuwane co pół ramki. Dla każdej ramki liczy FFT z oknem Hanna ([`frame()`, `hornet_detector.h:106`](vespaguard_ul_szerszen/hornet_detector.h#L106-L117), [`fft()`, `:35`](vespaguard_ul_szerszen/hornet_detector.h#L35-L53)) i uśrednia widmo z 16 ramek, czyli z ok. 1 s. Z tego widma wyznacza 40 cech ([`features()`, `:119`](vespaguard_ul_szerszen/hornet_detector.h#L119-L144)):
 
-- profil harmoniczności: dla 24 kandydatów na częstotliwość podstawową od 85 do 320 Hz sprawdza, na ile prążki harmoniczne wystają ponad tło, w dwóch wariantach – od pierwszej i od drugiej harmonicznej ([`comb()`, `:64`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L64-L73)). Drugi wariant działa także wtedy, gdy głośnik albo mikrofon wytnie najniższy ton;
-- maksimum obu profili, czyli jak wyraźny jest dźwięk harmoniczny;
+- profil harmoniczności (24 cechy): dla 24 kandydatów na częstotliwość podstawową od 85 do 320 Hz sprawdza, na ile prążki harmoniczne od drugiej w górę wystają ponad tło ([`comb()`, `:65`](vespaguard_ul_szerszen/hornet_detector.h#L65-L74)). Dzięki pominięciu pierwszej harmonicznej działa także wtedy, gdy mikrofon albo obudowa stłumi najniższy ton;
+- maksimum profilu liczonego od pierwszej i od drugiej harmonicznej, czyli jak wyraźny jest dźwięk harmoniczny;
 - rozkład energii w 12 pasmach od 62,5 Hz do 2 kHz;
 - udział tego pasma w całej energii sygnału oraz zmienność głośności między ramkami, która odróżnia ciągłe brzęczenie od mowy, muzyki i stuków.
 
+Pierwsza wersja miała 64 cechy. Ablacja (trening z kolejno usuwanymi grupami cech) pokazała, że drugi profil harmoniczności, liczony od pierwszej harmonicznej, jest nadmiarowy, więc go usunęliśmy: 24% parametrów mniej przy podobnych wynikach.
+
 Druga harmoniczna szerszenia (ok. 230 Hz) wypada tam, gdzie podstawa pszczoły. Rozstrzygają nieparzyste harmoniczne szerszenia (ok. 115, 345, 575 Hz), których pszczoła nie wytwarza.
 
-**Sieć.** Dwie warstwy ukryte (64 i 32 neurony, ReLU) i wyjście softmax z trzema klasami: *inne*, *pszczoła*, *szerszeń* ([`mlp()`, `:81`](https://github.com/bilusss/vespaguard/blob/b9d2888/vespaguard_ul_szerszen/hornet_detector.h#L81-L90)). Sieć ma 6339 parametrów (ok. 25 kB). Wagi oraz średnie i odchylenia cech do standaryzacji są w [`hornet_model.h`](vespaguard_ul_szerszen/hornet_model.h), który generuje skrypt `ml/hornet/export.py`.
+**Sieć.** Dwie warstwy ukryte (64 i 32 neurony, ReLU) i wyjście softmax z trzema klasami: *inne*, *pszczoła*, *szerszeń* ([`mlp()`, `:82`](vespaguard_ul_szerszen/hornet_detector.h#L82-L91)). Sieć ma 4803 parametry (ok. 19 kB). Wagi oraz średnie i odchylenia cech do standaryzacji są w [`hornet_model.h`](vespaguard_ul_szerszen/hornet_model.h), który generuje skrypt `ml/hornet/export.py`.
 
-**Dane i trening.** Prawdziwych nagrań szerszeni jest mało, a projekt trwał jesienią, poza ich sezonem, więc nie mogliśmy nagrać własnych. Model uczyliśmy na ok. 18 tys. syntetycznych okien i jednym publicznym nagraniu szerszenia azjatyckiego (projekt DAFA). Drugie nagranie z tego źródła służyło wyłącznie do testu. Generator [`ml/hornet/gen.py`](ml/hornet/gen.py) tworzy sceny trzech klas: szerszenia (95–150 Hz, zawis, przelot, często z pszczołami w tle), pszczół (180–290 Hz, od pojedynczych owadów po gwar przy wylocie) i kilkunastu innych dźwięków, m.in. mowy, muzyki, suszarki, silnika, wiatru i brumu sieci. Każda scena przechodzi przez symulację toru „głośnik – pokój – mikrofon ESP32”: filtrację typową dla głośnika telefonu, laptopa lub głośnika Bluetooth, pogłos, szum i kwantyzację do 16 bitów. Cechy w Pythonie liczy [`ml/hornet/feat.py`](ml/hornet/feat.py) tym samym algorytmem co płytka, a trening (scikit-learn, Adam) robi [`fit.py`](ml/hornet/fit.py). Pełny opis jest w [`docs/model_ml.md`](docs/model_ml.md).
+**Dane i trening.** Prawdziwych nagrań szerszeni jest mało, a projekt trwał jesienią, poza ich sezonem, więc nie mogliśmy nagrać własnych. Zbiór treningowy (22,6 tys. okien 1-sekundowych) łączy generator scen akustycznych, prawdziwe nagranie szerszenia azjatyckiego (projekt DAFA) oraz 12 prawdziwych nagrań mowy i nucenia jako trudne negatywy, bo głos był najczęstszym źródłem fałszywych alarmów. Ok. 20% okien pochodzi z prawdziwych nagrań. Do testu służą osobne nagrania: drugie nagranie DAFA i 47 nagrań z sieci. Generator [`ml/hornet/gen.py`](ml/hornet/gen.py) tworzy sceny trzech klas: szerszenia (95–150 Hz, zawis, przelot, często z pszczołami w tle), pszczół (180–290 Hz, od pojedynczych owadów po gwar przy wylocie) i kilkunastu innych dźwięków, m.in. mowy, muzyki, suszarki, silnika, wiatru i brumu sieci. Każda scena przechodzi przez losową augmentację: szerszeń na tle pszczół, hałas tła (ulica, wiatr, mowa, muzyka, maszyny), różne poziomy głośności i stosunek sygnału do szumu, różne pasmo przenoszenia i rezonanse (jak przy różnych mikrofonach i obudowach), pogłos oraz szum i kwantyzacja do 16 bitów jak na ESP32. Cechy w Pythonie liczy [`ml/hornet/feat.py`](ml/hornet/feat.py) tym samym algorytmem co płytka, a trening (scikit-learn, Adam) robi [`fit.py`](ml/hornet/fit.py). Pełny opis jest w [`docs/model_ml.md`](docs/model_ml.md).
 
 ### 5.3. Komunikacja LoRa
 
@@ -325,9 +327,12 @@ Układ składaliśmy etapami i sprawdzaliśmy każdy element osobno: najpierw sa
 
 Wyniki modelu poza płytką (szczegóły w [`docs/model_ml.md`](docs/model_ml.md#wyniki-i-testy)):
 
-- na syntetycznym zbiorze testowym (ok. 3600 okien) model poprawnie klasyfikuje 89% okien; szerszeń jest wykrywany w 87% okien, a za szerszenia błędnie uznaje 2% okien z pszczołami i 5,5% okien z innymi dźwiękami;
-- na prawdziwym nagraniu szerszenia, którego model nie widział przy treningu, alarm był aktywny przez 93% czasu przy odtwarzaniu z głośnika Bluetooth i 73% bez głośnika. Przez głośnik telefonu, który wycina niskie tony, tylko 13%, dlatego do testów potrzebny jest głośnik z basem;
-- fałszywe alarmy zdarzały się najczęściej przy muzyce i odgłosie silnika, które również mają wyraźny szereg harmoniczny. Mowa, pszczoły, wiatr i brum sieci nie wywołały żadnego alarmu.
+- na 47 prawdziwych nagraniach testowych z sieci (12 z szerszeniem, 35 bez: pszczoły, osy, trzmiele, mucha, mowa, nucenie, muzyka) recall wynosi 0,67, precision 0,50, swoistość 0,77, a F1 0,57;
+- na prawdziwym nagraniu szerszenia DAFA nr 2, którego model nie widział przy treningu, alarm był aktywny przez cały czas obecności szerszenia;
+- na syntetycznym zbiorze testowym (3600 okien) trafność wynosi 88%, F1 dla klasy „szerszeń” 0,88, a AUC 0,97;
+- fałszywe alarmy zdarzały się najczęściej przy muzyce, trzmielach i głosie, które również mają wyraźny szereg harmoniczny w zakresie szerszenia. Pszczoły, osy i mucha nie wywołały alarmu;
+- sprawdziliśmy odporność na warunki: zmiana głośności o 40 dB prawie nie wpływa na wykrywanie (8, 8 i 7 z 12 nagrań); sam hałas uliczny, wiatr i mowa nie wywołały alarmu; szerszeń 10 dB głośniejszy od tła był wykrywany w 5–7 z 12 nagrań;
+- najsłabsze punkty to szerszeń zagłuszony przez pszczoły (przy równej głośności alarm w 4 z 12 nagrań) i muzyka, która sama potrafi wywołać alarm.
 
 Decyzja zapada po 3–5 s słyszalnego brzęczenia, a powiadomienie przychodzi ok. 1,5 s później, więc wymaganie powiadomienia w ciągu 2 minut jest spełnione z dużym zapasem. Sezon szerszeni skończył się przed ukończeniem prototypu, dlatego test z żywymi szerszeniami w pasiece planujemy w sezonie 2027. Zasięgu w terenie jeszcze nie mierzyliśmy; jeśli ul stoi daleko od domu, można zwiększyć SF do 9–10 na obu węzłach, kosztem dłuższego nadawania.
 
@@ -384,10 +389,11 @@ Energię z akumulatora liczyliśmy dla zasilania XIAO napięciem 3,3 V z modułu
 |---|---|
 | Duży model (np. językowy) na płytce | Nie mieści się w pamięci i nie jest potrzebny; do klasyfikacji dźwięku wystarcza MLP z kilkoma tysiącami wag. |
 | Alarm po przekroczeniu progu głośności | Działał ([`vespaguard_ul_demo/`](vespaguard_ul_demo/)), ale reagował na każde klaśnięcie i stuknięcie. Został jako wersja zapasowa. |
-| Model „klaśnięcie” (MLP 12-16-8-1, [`vespaguard_ul_tinyml/`](vespaguard_ul_tinyml/)) | Posłużył do sprawdzenia całego toru TinyML – LoRa – Telegram. Uczony tylko na danych syntetycznych, na prawdziwym mikrofonie nie rozpoznawał niczego. Wniosek przenieśliśmy do modelu szerszenia: prawdziwe nagrania w treningu, symulacja głośnika i mikrofonu, test na nagraniu spoza treningu. |
+| Model „klaśnięcie” (MLP 12-16-8-1, [`vespaguard_ul_tinyml/`](vespaguard_ul_tinyml/)) | Posłużył do sprawdzenia całego toru TinyML – LoRa – Telegram. Uczony tylko na danych syntetycznych, na prawdziwym mikrofonie nie rozpoznawał niczego. Wniosek przenieśliśmy do modelu szerszenia: prawdziwe nagrania w treningu, augmentacja toru audio, test na nagraniach spoza treningu. |
 | Pierwsza wersja detektora szerszenia tylko na danych syntetycznych | Nie wykryła prawdziwego szerszenia ani razu (był cichy i zagłuszony hałasem ulicy). Pomogło dodanie hałasu ulicznego i słabszego sygnału do danych, normalizacja cech i prawdziwe nagranie w treningu. |
 | Sceny z szerszeniem całkiem zagłuszonym przez tło | Model uczył się alarmować na sam szum. Ustawiliśmy minimalny poziom szerszenia względem tła. |
-| Mniejsza sieć 32-16 | Rzadziej myliła się na innych dźwiękach, ale wyraźnie gorzej wykrywała szerszenia odtwarzanego przez słaby głośnik. Została 64-32. |
+| Mniejsza sieć 32-16 | Rzadziej myliła się na innych dźwiękach, ale wyraźnie gorzej wykrywała szerszenia przy stłumionym dole pasma. Została 64-32. |
+| Douczanie na nagraniach z sieci (Hall i in. 2025, buzzOmeter, iNaturalist, YouTube) | Ok. 2 GB nagrań, żaden wariant nie poprawił wyników na zbiorze testowym. |
 | Sieć konwolucyjna na spektrogramie (TensorFlow Lite, Edge Impulse) | Wymaga dużo danych, których nie mieliśmy, i znacznie większego modelu. |
 | Własne nagrania szerszeni | Projekt trwał poza sezonem szerszeni. Nagrania WAV zapisywane przez węzeł przy alarmach posłużą do douczenia. |
 | Ciągłe nagrywanie dźwięku na kartę | 32 kB/s, czyli ok. 2,7 GB na dobę, i ciągłe obciążenie magistrali SPI wspólnej z radiem. Zamiast tego CSV z wynikami i nagrania tylko przy wykryciu. |

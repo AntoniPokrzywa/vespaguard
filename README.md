@@ -71,7 +71,7 @@ Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_
   - zostało tylko jako wersja demo/zapasowa.
 - **Model „klaśnięcie” (12-16-8-1):** trenowany na danych syntetycznych, dawał fałszywe alarmy. Zastąpił go model szerszenia.
 - **Mikrofon na D0/D1/D2 (jak w historia.txt):** to nie jest prawdziwe podłączenie, faktycznie są D5/D6/D4.
-- **Pierwsza karta SD:** działała w komputerze, ale w trybie SPI nie odpowiadała. Wymieniona.
+- **Pierwsza karta SD (8 GB):** działała w komputerze, ale w układzie nie odpowiadała, prawdopodobnie przez zarysowany styk. Wymieniona na kartę 2 GB, która działa.
 - **Zasilanie modułu SD z 5V:** odpadło, bo moduł jest opisany jako 3V3.
 - **WiFi w węźle przy ulu:** węzeł ma tylko LoRa, więc z backendem i z Telegramem łączy się dom jako bramka.
 - **Weryfikacja certyfikatu HTTPS:** na razie `setInsecure()` (MVP), do zrobienia.

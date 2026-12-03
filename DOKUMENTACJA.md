@@ -161,7 +161,7 @@ Port szeregowy pracuje z prędkością 115200 bit/s, a komendy kończy znak nowe
 ### 4.4. Sprawdzenie działania
 
 1. **Węzeł domowy** po włączeniu wypisuje kolejno: `[LoRa] start: 0`, `[WiFi] polaczono`, `[Telegram] WYSLANO … Węzeł domowy uruchomiony` i `[Backend] ul VG-0001 zarejestrowany`. Na Telegram przychodzi wiadomość o uruchomieniu.
-2. **Węzeł przy ulu** wypisuje: `[LoRa] start: 0`, `[SD] karta OK`, `[NAGRANIE] bufor 12 s w PSRAM: OK`, a po wysłaniu ramki STATUS `ACK seq=… (proba 1)`.
+2. **Węzeł przy ulu** wypisuje: `[LoRa] start: 0`, `[SD] karta OK`, `[NAGRANIE] bufor 12 s w PSRAM: OK`, a po wysłaniu ramki STATUS `ACK seq=… (proba 1)`. Jeśli karta nie odpowiada, warto sprawdzić jej styki albo spróbować innej karty w FAT32 – u nas działa karta 2 GB.
 3. **Podgląd obu płytek naraz:** `python monitor.py` pokazuje logi obu węzłów w dwóch kolorach. Wciśnięcie Enter wysyła ręczny alarm z ula (to samo robi przycisk na nakładce i komenda `alarm`).
 4. **Test wykrywania:** odtwórz nagranie szerszenia (np. [`dzwieki_testowe/szerszen.wav`](dzwieki_testowe/)) z głośnika z dobrym basem, 20–50 cm od mikrofonu, przez ok. 5 s. Po ok. 3 s pojawia się `>>> WYKRYTO SZERSZENIA`, przychodzi ACK, a na Telegramie wiadomość „ALARM #n: szerszeń przy ulu VG-0001!”.
 5. **Sam Telegram, bez radia:** komenda `sim alarm` na węźle domowym.

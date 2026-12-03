@@ -337,13 +337,13 @@ Decyzja zapada po 3–5 s słyszalnego brzęczenia, a powiadomienie przychodzi o
 
 Bilans policzyliśmy na podstawie danych katalogowych, w trzech wariantach (pełne obliczenia: [`docs/bilans_energii.md`](docs/bilans_energii.md)). Węzeł działa cały czas, bez usypiania. Najwięcej energii zużywa ESP32-S3 z pracującym procesorem (ok. 27–50 mA), dalej radio SX1262 w trybie nasłuchu (ok. 4,6 mA) i karta SD. Nadawanie LoRa pobiera ok. 90 mA, ale trwa ok. 40 ms na ramkę, więc w skali doby jest pomijalne.
 
-| Wariant | Średni prąd | Energia na dobę | Praca bez słońca (3 ogniwa) |
+| Wariant | Prąd na 3,3 V | Energia z akumulatora na dobę | Praca bez słońca |
 |---|---|---|---|
-| optymistyczny | 32 mA | 4,6 Wh | ok. 6 dób |
-| nominalny | 41 mA | 5,9 Wh | ok. 5 dób |
-| pesymistyczny | 75 mA | 10,7 Wh | ok. 3 doby |
+| optymistyczny | 32 mA | 3,1 Wh | ok. 9 dób |
+| nominalny | 41 mA | 3,9 Wh | ok. 7 dób |
+| pesymistyczny | 75 mA | 7,1 Wh | ok. 4 doby |
 
-Czas pracy bez słońca liczyliśmy dla trzech ogniw 18650, z których wykorzystujemy ok. 80% pojemności (ok. 29 Wh). Panel 10 W daje według średnich miesięcznych dla Krakowa od ok. 9,8 Wh na dobę w grudniu do ok. 36 Wh w lipcu, po uwzględnieniu sprawności ładowania i strat. Pokrywa więc zużycie nominalne przez cały rok, a w sezonie szerszeni, od lipca do października, daje kilkukrotnie więcej energii, niż węzeł potrzebuje.
+Energię z akumulatora liczyliśmy dla zasilania XIAO napięciem 3,3 V z modułu Waveshare (sprawność ok. 86%, pobór własny modułu do 2 mA), a czas pracy bez słońca dla trzech ogniw 18650, z których wykorzystujemy ok. 80% pojemności (ok. 29 Wh). Panel 10 W daje według średnich miesięcznych dla Krakowa od ok. 9,8 Wh na dobę w grudniu do ok. 36 Wh w lipcu, po uwzględnieniu sprawności ładowania i strat. Pokrywa więc zużycie przez cały rok, nawet w wariancie pesymistycznym, a w sezonie szerszeni, od lipca do października, daje kilkukrotnie więcej energii, niż węzeł potrzebuje.
 
 ---
 

@@ -1,8 +1,8 @@
 // hornet_detector.h - wykrywanie szerszenia po dzwieku (TinyML na ESP32-S3, bez bibliotek).
 // Liczy dokladnie to samo co train/feat.py:
 //   ramki 2048 probek (16 kHz) co 1024 probki -> okno Hanna -> FFT -> widmo mocy,
-//   co 16 ramek (~1 s): usrednione widmo -> 64 cechy (profil harmonicznosci dla f0 85-320 Hz,
-//   ksztalt widma w 12 pasmach, udzial pasma 60-2000 Hz, zmiennosc glosnosci) -> MLP 64-64-32-3.
+//   co 16 ramek (~1 s): usrednione widmo -> 40 cech (profil harmonicznosci dla f0 85-320 Hz,
+//   ksztalt widma w 12 pasmach, udzial pasma 60-2000 Hz, zmiennosc glosnosci) -> MLP 40-64-32-3.
 // Klasy: 0 = inne, 1 = pszczola, 2 = szerszen.
 #pragma once
 #include <math.h>
@@ -13,7 +13,8 @@
 namespace hornet {
 
 constexpr int FS = 16000, N = 2048, HOP = 1024, NFR = 16, KMAX = 256, NF0 = 24, NB = 12;
-constexpr int NFEAT = 2 * NF0 + 2 + NB + 2;
+constexpr int NFEAT = NF0 + 2 + NB + 2;   // 40: profil harmonicznosci (24) + 2 maksima + 12 pasm + 2 (wynik ablacji cech)
+constexpr int FB = NF0 + 2;               // poczatek cech pasmowych
 constexpr float DF = (float)FS / N;
 constexpr float COMB_FMAX = 1400.0f;
 static_assert(NFEAT == HM_IN, "liczba cech musi zgadzac sie z modelem");
@@ -122,9 +123,9 @@ struct Detector {
     for (int k = 0; k <= KMAX; k++) L[k] = (float)(10 * log10(Pavg[k] + 1e-6));
     float c1[NF0], c2[NF0];
     for (int i = 0; i < NF0; i++) { c1[i] = comb(L, T.f0[i], 1); c2[i] = comb(L, T.f0[i], 2); }
-    float m1 = median24(c1), m2 = median24(c2), x1 = -1e30f, x2 = -1e30f;
-    for (int i = 0; i < NF0; i++) { feat[i] = c1[i] - m1; feat[NF0 + i] = c2[i] - m2; x1 = fmaxf(x1, c1[i]); x2 = fmaxf(x2, c2[i]); }
-    feat[2 * NF0] = x1; feat[2 * NF0 + 1] = x2;
+    float m2 = median24(c2), x1 = -1e30f, x2 = -1e30f;
+    for (int i = 0; i < NF0; i++) { feat[i] = c2[i] - m2; x1 = fmaxf(x1, c1[i]); x2 = fmaxf(x2, c2[i]); }
+    feat[NF0] = x1; feat[NF0 + 1] = x2;
     float Eb[NB], Em = 0;
     for (int b = 0; b < NB; b++) {
       double s = 0;
@@ -132,13 +133,13 @@ struct Detector {
       Eb[b] = (float)(10 * log10(s + 1e-6)); Em += Eb[b];
     }
     Em /= NB;
-    for (int b = 0; b < NB; b++) feat[2 * NF0 + 2 + b] = Eb[b] - Em;
+    for (int b = 0; b < NB; b++) feat[FB + b] = Eb[b] - Em;
     double low = 0, all = 0;
     for (int k = 1; k < N / 2; k++) { all += Pavg[k]; if (k >= 8 && k <= KMAX) low += Pavg[k]; }
-    feat[2 * NF0 + 2 + NB] = (float)(10 * log10((low + 1e-6) / (all + 1e-6)));
+    feat[FB + NB] = (float)(10 * log10((low + 1e-6) / (all + 1e-6)));
     float em = 0; for (int j = 0; j < NFR; j++) em += E[j]; em /= NFR;
     float sd = 0; for (int j = 0; j < NFR; j++) sd += (E[j] - em) * (E[j] - em);
-    feat[2 * NF0 + 3 + NB] = sqrtf(sd / NFR);
+    feat[FB + NB + 1] = sqrtf(sd / NFR);
     level = (float)(10 * log10(low + 1e-9));
   }
 

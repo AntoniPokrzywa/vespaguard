@@ -1,5 +1,5 @@
-# gen.py - syntetyczne nagrania: szerszen / pszczoly / inne + symulacja "nagranie z internetu
-# -> glosnik -> pokoj -> mikrofon ICS-43434 -> ESP32". Parametry z literatury i z nagran DAFA
+# gen.py - syntetyczne nagrania: szerszen / pszczoly / inne + augmentacja toru audio
+# (pasmo przenoszenia, obudowa, poglos, szum, mikrofon ICS-43434 -> ESP32). Parametry z literatury i z nagran DAFA
 # (szerszen azjatycki ~118 Hz, stabilny; pszczola ~200-260 Hz).
 import numpy as np
 from scipy.signal import butter, sosfilt, lfilter
@@ -243,27 +243,27 @@ OTHERS = [street, speech, speech, music, hum, engine, wind, birds, crickets, fly
           hairdryer, hairdryer, fan, vacuum]
 
 
-# ---------------------------------------------------------------- tor odtwarzania i nagrywania
-def playback_chain(x):
-    """nagranie z internetu -> glosnik (telefon/BT) -> pokoj -> mikrofon"""
+# ---------------------------------------------------------------- augmentacja toru audio
+def channel_aug(x):
+    """losowy tor akustyczny: pasmo przenoszenia, rezonanse obudowy, przesterowanie, poglos"""
     n = len(x)
-    if G.rng.random() < 0.85:  # odtwarzanie przez glosnik
+    if G.rng.random() < 0.85:  # filtr pasma przenoszenia toru
         kind = G.rng.random()
-        if kind < 0.4:      # glosnik telefonu: brak basu
+        if kind < 0.4:      # waskie pasmo: slaby dol
             fc, lo = U(250, 600), U(5000, 7900)
-        elif kind < 0.85:   # glosnik BT
+        elif kind < 0.85:   # szerokie pasmo
             fc, lo = U(70, 220), U(6000, 7900)
-        else:               # laptop
+        else:               # pasmo srednie
             fc, lo = U(180, 400), U(5000, 7900)
         x = sosfilt(butter(int(G.rng.integers(2, 5)), fc, btype="high", fs=FS, output="sos"), x)
         x = sosfilt(butter(2, lo, fs=FS, output="sos"), x)
         for _ in range(G.rng.integers(0, 3)):  # rezonanse obudowy
             fr = U(300, 4000)
             x = x + U(-0.6, 0.8) * bp(x, fr / 1.2, fr * 1.2)
-        if G.rng.random() < 0.5:  # znieksztalcenia glosnika
+        if G.rng.random() < 0.5:  # przesterowanie toru
             d = U(1, 4)
             x = np.tanh(d * norm(x) * 0.5) / d
-    if G.rng.random() < 0.7:  # pokoj: poglos
+    if G.rng.random() < 0.7:  # otoczenie: poglos
         L = int(FS * U(0.1, 0.6))
         ir = G.rng.standard_normal(L) * np.exp(-np.arange(L) / (FS * U(0.02, 0.12)))
         ir[0] = U(2, 10)
@@ -272,7 +272,7 @@ def playback_chain(x):
 
 
 def to_mic(x, snr_db):
-    """dodaje szum pokoju, ustawia poziom jak na ESP (int16 po >>8), kwantyzuje"""
+    """dodaje szum otoczenia, ustawia poziom jak na ESP (int16 po >>8), kwantyzuje"""
     n = len(x)
     room = norm(pink(n)) * 10 ** (-snr_db / 20)
     y = norm(x) + room
@@ -293,8 +293,8 @@ def scene(label, n):
         x = OTHERS[G.rng.integers(len(OTHERS))](n)
         if G.rng.random() < 0.3:
             x = norm(x) + U(0.2, 1) * norm(OTHERS[G.rng.integers(len(OTHERS))](n))
-    if G.rng.random() < 0.8:   # tlo w samym nagraniu z internetu (ulica, wiatr, ludzie) - czesto glosniejsze od owada
+    if G.rng.random() < 0.8:   # tlo akustyczne (ulica, wiatr, ludzie) - czesto glosniejsze od owada
         bg = street(n) if G.rng.random() < 0.5 else OTHERS[G.rng.integers(len(OTHERS))](n)
         x = norm(x) + 10 ** (-U(-6, 30) / 20) * norm(bg)
-    x = playback_chain(x)
+    x = channel_aug(x)
     return to_mic(x, U(5, 40))

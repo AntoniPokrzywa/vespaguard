@@ -18,7 +18,7 @@ for i, (w, b) in enumerate(zip(W, B), 1):
 open(out, "w").write(h)
 n = sum(w.size for w in W) + sum(b.size for b in B)
 print("parametry:", n, "->", out)
-# wektor testowy: prawdziwy szerszen (DAFA 2) przez symulowany glosnik BT i mikrofon
+# wektor testowy: prawdziwy szerszen (DAFA 2) przez symulowany mikrofon ESP32 (szum, poziom, kwantyzacja)
 from scipy.io import wavfile
 from scipy.signal import resample_poly
 sr, x = wavfile.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data_raw", "Detecteur-ESP32-Cam-Blob-Detector", "Son-2019-08-16-09-39_bruit_rue+frelon_2.wav"))

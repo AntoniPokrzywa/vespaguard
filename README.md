@@ -2,7 +2,7 @@
 
 Wykrywanie szerszeni przy ulu: mikrofon + TinyML na XIAO ESP32-S3, alarm przez LoRa do węzła domowego, który wysyła powiadomienie na Telegram i zdarzenie do backendu.
 
-> Pełna dokumentacja techniczna (odtworzenie projektu, odwołania do kodu, źródła, rozważane rozwiązania, wkład uczestników): **[DOKUMENTACJA.md](DOKUMENTACJA.md)**.
+> Pełna dokumentacja techniczna (odtworzenie projektu, odwołania do kodu, rozważane rozwiązania, wkład uczestników): **[DOKUMENTACJA.md](DOKUMENTACJA.md)**.
 
 ## 1. Kod
 - **Węzeł przy ulu (docelowy):** `vespaguard_ul_szerszen/`
@@ -69,9 +69,9 @@ Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_
 - **Wykrywanie po samej głośności (próg dB):**
   - działało, ale reaguje na każde klaśnięcie i stuknięcie;
   - zostało tylko jako wersja demo/zapasowa.
-- **Model „klaśnięcie” (12-16-8-1):** trenowany na danych syntetycznych, dawał fałszywe alarmy. Zastąpił go model szerszenia.
+- **Model „klaśnięcie” (12-16-8-1):** model testowy do uruchomienia toru TinyML → LoRa → Telegram; działał poprawnie. Po sprawdzeniu toru zastąpił go docelowy model szerszenia.
 - **Mikrofon na D0/D1/D2 (jak w historia.txt):** to nie jest prawdziwe podłączenie, faktycznie są D5/D6/D4.
-- **Pierwsza karta SD:** działała w komputerze, ale w trybie SPI nie odpowiadała. Wymieniona.
+- **Pierwsza karta SD (8 GB):** działała w komputerze, ale w układzie nie odpowiadała, prawdopodobnie przez zarysowany styk. Wymieniona na kartę 2 GB, która działa.
 - **Zasilanie modułu SD z 5V:** odpadło, bo moduł jest opisany jako 3V3.
 - **WiFi w węźle przy ulu:** węzeł ma tylko LoRa, więc z backendem i z Telegramem łączy się dom jako bramka.
 - **Weryfikacja certyfikatu HTTPS:** na razie `setInsecure()` (MVP), do zrobienia.
@@ -82,7 +82,7 @@ Szczegóły: `ml/hornet/README.md` i `docs/model_ml.md`. Test na PC: `python pc_
   - ACK wraca w ok. 80 ms;
   - do 3 prób, limit 1% czasu nadawania (EU868).
 - Dom: Telegram w osobnym wątku, więc ACK wychodzi od razu. Powiadomienie przychodzi w ok. 1,5 s.
-- Model szerszenia (MLP 64-64-32-3) na ESP32-S3: wynik co 1 s, obliczenia ok. 13 ms. Alarm gdy:
+- Model szerszenia (MLP 40-64-32-3) na ESP32-S3: wynik co 1 s, obliczenia ok. 13 ms. Alarm gdy:
   - szerszeń ma p ≥ 0,70 w 3 z 5 ostatnich sekund;
   - szerszeń jest słyszalny w bieżącej sekundzie;
   - od poprzedniego alarmu minęło co najmniej 10 s.
@@ -119,7 +119,7 @@ Bambu Studio: Bambu ABS, Shrinkage XY 99,4%, Textured PEI, 4 ścianki, gyroid 15
 7. Wysyła ramkę STATUS do domu z ACK. Potem wysyła ją co godzinę.
 8. W pętli:
    - czyta po 32 ms dźwięku do bufora nagrań i do modelu;
-   - co ok. 1 s liczy cechy (FFT 2048 → 64 cechy) i uruchamia MLP, który ocenia: inne / pszczoła / szerszeń;
+   - co ok. 1 s liczy cechy (FFT 2048 → 40 cech) i uruchamia MLP, który ocenia: inne / pszczoła / szerszeń;
    - wynik wypisuje na Serial i dopisuje wiersz do CSV.
 9. Przy wykryciu szerszenia:
    - zaczyna nagranie;

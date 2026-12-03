@@ -13,7 +13,7 @@ COMB_FMAX = 1400.0
 NF0 = 24
 F0 = 85.0 * (320.0 / 85.0) ** (np.arange(NF0) / (NF0 - 1))   # kandydaci f0: 85..320 Hz
 BAND_EDGES = 62.5 * 32.0 ** (np.arange(13) / 12)             # 12 pasm 62.5..2000 Hz
-NFEAT = 2 * NF0 + 2 + 12 + 2
+NFEAT = NF0 + 2 + 12 + 2      # 40 cech; ablacja: drugi profil (od k>=1) okazal sie nadmiarowy, liczymy z niego tylko maksimum
 HANN = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N) / N)
 CLASSES = ["inne", "pszczola", "szerszen"]
 
@@ -53,13 +53,14 @@ def _comb(L, f0, mstart):
 
 
 def window_features(Pacc, E):
-    """Pacc: suma widm z NFR ramek, E: lista energii ramek. Zwraca (cechy[62], poziom okna dB)."""
+    """Pacc: suma widm z NFR ramek, E: lista energii ramek. Zwraca (cechy[NFEAT], poziom okna dB)."""
     Pavg = Pacc / (NFR * NACC)
     L = 10 * np.log10(Pavg[: KMAX + 1] + 1e-6)
     c1 = np.array([_comb(L, f0, 1) for f0 in F0])
     c2 = np.array([_comb(L, f0, 2) for f0 in F0])
     # profil "harmonicznosci" wzgledem mediany: gdzie jest wyrazny szereg harmoniczny
-    v = list(c1 - np.median(c1)) + list(c2 - np.median(c2)) + [c1.max(), c2.max()]
+    # profil od 2. harmonicznej (c2) + maksima obu profili; profil c1 nie wchodzi juz do cech (tylko jego maksimum)
+    v = list(c2 - np.median(c2)) + [c1.max(), c2.max()]
     k = np.arange(1, KMAX + 1)
     f = k * DF
     Eb = []

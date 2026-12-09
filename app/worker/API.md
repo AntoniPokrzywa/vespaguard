@@ -5,7 +5,7 @@ Runs on Cloudflare Workers + D1 (always on, data is persistent).
 Hive nodes (IoT devices) report to this backend over plain HTTPS + JSON.
 
 - **Base URL:** `https://vespaguard-api.vespa-guard.workers.dev`
-- **Auth:** none for nodes. The node endpoints (register, health, events) are open; do not hardcode anything secret, there is nothing to send. Everything else (reading hives/logs, editing, claiming alarms) is for logged-in app users, see "App users" below.
+- **Auth:** none for nodes. The node endpoints (register, health, events) are open; do not hardcode anything secret, there is nothing to send. Everything else (reading hives/logs, editing, closing alarms) is for logged-in app users, see "App users" below.
 - **Content type:** send `Content-Type: application/json` on every request with a body.
 - **Timestamps:** the server sets them (UTC). Nodes must NOT send timestamps and need no clock.
 - **Hive ID:** a short unique string, e.g. `VG-0157` (printed on the device sticker). Use it in URL paths (URL-encode if it contains special characters).
@@ -90,7 +90,7 @@ curl -H "Authorization: Bearer $T" "https://vespaguard-api.vespa-guard.workers.d
 curl https://vespaguard-api.vespa-guard.workers.dev/                          # backend health (open): {"status":"ok"}
 ```
 
-Hive fields: `alert` (latest event, auto-expires 5 min after the last `alert:true`), `last` (time of latest event), `last_health` (time of latest health ping), `last_seen` (latest event OR health ping), `online` (`false` when nothing arrived for 10 min, shown as "Brak sygnału"), `battery`, `rssi`, `claim` (`{"user":"anna","ts":"…"}` = who is taking care of the current alarm, `null` otherwise).
+Hive fields: `alert` (latest event, auto-expires 5 min after the last `alert:true`; also `false` once a user has closed the alarm in the app), `last` (time of latest event), `last_health` (time of latest health ping), `last_seen` (latest event OR health ping), `online` (`false` when nothing arrived for 10 min, shown as "Brak sygnału"), `battery`, `rssi`.
 
 ## App users (not for nodes)
 
@@ -102,11 +102,11 @@ Accounts are just a username + password stored in D1 (password as a salted PBKDF
 | `POST /api/auth/login` | `{"username","password"}` | `200` `{"token","user"}`; `401` wrong username/password (username is case-insensitive) |
 | `POST /api/auth/logout` | — | `204`, token no longer works |
 | `GET /api/auth/me` | — | `{"id","username"}` |
-| `POST /api/hives/{id}/claim` | — | "I'm taking care of it": sets `claim` to you (takes it over if someone else had it). `409` if the hive has no active alarm |
-| `DELETE /api/hives/{id}/claim` | — | releases your own claim (someone else's is left alone) |
+| `POST /api/hives/{id}/dismiss` | — | the swipe: closes the current alarm for everyone (`alert` becomes `false`). `409` if the hive has no active alarm. Closing an already closed alarm is fine |
+| `DELETE /api/hives/{id}/logs` | — | `204`, clears the hive's event history for everyone. During an active alarm its latest event is kept, so the alarm (closed or not) is not affected |
 | `GET/PUT/DELETE /api/hives/{id}`, `GET /api/hives`, `GET …/logs` | as before | now require the token |
 
-A claim belongs to one alarm: it is dropped when the node sends `alert:false`, or when a new alarm starts after the previous one expired.
+Closing applies to one alarm. While the hornet is still there and the node keeps repeating `alert:true`, the alarm stays closed. The next alarm (after `alert:false`, or after the previous one expired) shows up again.
 
 ## Errors
 

@@ -64,8 +64,8 @@ export const api = {
   createHive: (h) => post('/api/hives', h),
   updateHive: (id, h) => request(hive(id), { method: 'PUT', body: JSON.stringify(h) }),
   getLogs: (id) => request(`${hive(id)}/logs`),
+  clearLogs: (id) => request(`${hive(id)}/logs`, { method: 'DELETE' }),
 
-  /** "I'm taking care of this alarm" (also takes it over from someone else). */
-  claim: (id) => post(`${hive(id)}/claim`),
-  release: (id) => request(`${hive(id)}/claim`, { method: 'DELETE' }),
+  /** Close the hive's current alarm for everyone (the swipe). */
+  dismiss: (id) => post(`${hive(id)}/dismiss`),
 };

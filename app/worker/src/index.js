@@ -143,47 +143,50 @@ const HIVE_SELECT = `
     (SELECT alert FROM events e WHERE e.hive_id = h.id ORDER BY ts DESC, id DESC LIMIT 1) AS ev_alert,
     (SELECT ts    FROM events e WHERE e.hive_id = h.id ORDER BY ts DESC, id DESC LIMIT 1) AS ev_ts,
     hl.ts AS hl_ts, hl.battery, hl.rssi,
-    c.ts AS claim_ts, u.username AS claim_user
+    d.ts AS dismissed_ts
   FROM hives h
   LEFT JOIN health hl ON hl.hive_id = h.id
-  LEFT JOIN claims c ON c.hive_id = h.id
-  LEFT JOIN users u ON u.id = c.user_id`;
+  LEFT JOIN dismissals d ON d.hive_id = h.id`;
+
+/** The alarm as the node reports it: latest event is an alert and (if ALERT_TTL_MINUTES > 0) recent enough. */
+function alarmOn(row, env) {
+  const ttl = minutes(env.ALERT_TTL_MINUTES, 5) * 60_000;
+  return row.ev_alert === 1 && (ttl === 0 || Date.now() - Date.parse(row.ev_ts) <= ttl);
+}
 
 /**
- * alert     = latest event is an alert AND (if ALERT_TTL_MINUTES > 0) it is recent enough
+ * alert       = the node's alarm is on AND nobody has swiped it away yet
  * last        = time of latest detection event
  * last_health = time of latest health ping
  * last_seen   = latest sign of life (event or health ping); online = recent last_seen
- * claim       = who is taking care of the current alarm ({user, ts}), only while alert is on
  */
 function hiveJson(row, env) {
   const now = Date.now();
-  const ttl = minutes(env.ALERT_TTL_MINUTES, 5) * 60_000;
   const offlineAfter = minutes(env.OFFLINE_AFTER_MINUTES, 10) * 60_000;
   const seen = [row.ev_ts, row.hl_ts].filter(Boolean);
   const lastSeen = seen.length ? seen.reduce((a, b) => (a > b ? a : b)) : null; // same-format ISO strings sort chronologically
-  const alert = row.ev_alert === 1 && (ttl === 0 || now - Date.parse(row.ev_ts) <= ttl);
   return {
     id: row.id,
     name: row.name,
     lat: row.lat,
     lng: row.lng,
-    alert,
+    alert: alarmOn(row, env) && !row.dismissed_ts,
     last: row.ev_ts ?? null,
     last_seen: lastSeen,
     online: lastSeen !== null && now - Date.parse(lastSeen) <= offlineAfter,
     last_health: row.hl_ts ?? null, // time of the latest health ping
     battery: row.battery ?? null,
     rssi: row.rssi ?? null,
-    claim: alert && row.claim_user ? { user: row.claim_user, ts: row.claim_ts } : null,
   };
 }
 
-async function getHive(env, id) {
+async function getHiveRow(env, id) {
   const row = await env.DB.prepare(`${HIVE_SELECT} WHERE h.id = ?`).bind(id).first();
   if (!row) throw new HttpError(404, "Nie znaleziono ula");
-  return hiveJson(row, env);
+  return row;
 }
+
+const getHive = async (env, id) => hiveJson(await getHiveRow(env, id), env);
 
 // ---- handlers --------------------------------------------------------------
 
@@ -241,6 +244,15 @@ async function hiveLogs(env, id, url) {
   return json(results.map((r) => ({ alert: r.alert === 1, ts: r.ts })));
 }
 
+/** Clear a hive's event history. An alarm in progress is not history yet: its latest event stays. */
+async function clearLogs(env, id) {
+  const keepLatest = alarmOn(await getHiveRow(env, id), env)
+    ? " AND id <> (SELECT id FROM events WHERE hive_id = ?1 ORDER BY ts DESC, id DESC LIMIT 1)"
+    : "";
+  await env.DB.prepare(`DELETE FROM events WHERE hive_id = ?1${keepLatest}`).bind(id).run();
+  return new Response(null, { status: 204, headers: CORS });
+}
+
 async function addHealth(request, env, id) {
   await getHive(env, id);
   const data = await readBody(request);
@@ -264,39 +276,28 @@ async function addHealth(request, env, id) {
 }
 
 async function addEvent(request, env, id) {
-  const hive = await getHive(env, id);
+  const row = await getHiveRow(env, id);
   const data = await readBody(request);
   if (typeof data.alert !== "boolean") throw new HttpError(400, 'Pole "alert" (boolean) jest wymagane');
   const ts = nowIso();
   const statements = [
     env.DB.prepare("INSERT INTO events (hive_id, alert, ts) VALUES (?, ?, ?)").bind(id, data.alert ? 1 : 0, ts),
   ];
-  // A claim belongs to one alarm: drop it when the alarm ends or a fresh one starts.
-  if (!data.alert || !hive.alert) {
-    statements.push(env.DB.prepare("DELETE FROM claims WHERE hive_id = ?").bind(id));
+  // A swipe closes one alarm: forget it when that alarm ends or a fresh one starts,
+  // while repeats of the same alarm (hornet still there) stay closed.
+  if (!data.alert || !alarmOn(row, env)) {
+    statements.push(env.DB.prepare("DELETE FROM dismissals WHERE hive_id = ?").bind(id));
   }
   await env.DB.batch(statements);
   return json({ alert: data.alert, ts }, 201);
 }
 
-/** "I'm taking care of it". Taking over someone else's claim is allowed. */
-async function claimHive(env, id, user) {
-  const hive = await getHive(env, id);
-  if (!hive.alert) throw new HttpError(409, "Ten ul nie ma aktywnego alarmu");
-  await env.DB.prepare(
-    `INSERT INTO claims (hive_id, user_id, ts) VALUES (?, ?, ?)
-     ON CONFLICT(hive_id) DO UPDATE SET user_id = excluded.user_id, ts = excluded.ts
-     WHERE claims.user_id <> excluded.user_id`,
-  )
+/** Swipe: the current alarm disappears for everyone until a new one starts. */
+async function dismissAlarm(env, id, user) {
+  if (!alarmOn(await getHiveRow(env, id), env)) throw new HttpError(409, "Ten ul nie ma aktywnego alarmu");
+  await env.DB.prepare("INSERT INTO dismissals (hive_id, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(hive_id) DO NOTHING")
     .bind(id, user.id, nowIso())
     .run();
-  return json(await getHive(env, id));
-}
-
-/** Give up your own claim (someone else's stays). */
-async function releaseHive(env, id, user) {
-  await getHive(env, id);
-  await env.DB.prepare("DELETE FROM claims WHERE hive_id = ? AND user_id = ?").bind(id, user.id).run();
   return json(await getHive(env, id));
 }
 
@@ -335,8 +336,8 @@ async function route(request, env) {
       if (method === "DELETE") return deleteHive(env, id);
     } else if (parts.length === 4) {
       if (sub === "logs" && method === "GET") return hiveLogs(env, id, url);
-      if (sub === "claim" && method === "POST") return claimHive(env, id, user);
-      if (sub === "claim" && method === "DELETE") return releaseHive(env, id, user);
+      if (sub === "logs" && method === "DELETE") return clearLogs(env, id);
+      if (sub === "dismiss" && method === "POST") return dismissAlarm(env, id, user);
     }
   }
   throw new HttpError(404, "Nie znaleziono");

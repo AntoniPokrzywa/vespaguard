@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import {
-  ActivityIndicator, Button, FAB, IconButton, PaperProvider, Surface, Text, TextInput, TouchableRipple,
+  ActivityIndicator, Button, Dialog, FAB, IconButton, PaperProvider, Portal, Surface, Text, TextInput, TouchableRipple,
 } from 'react-native-paper';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { api, session } from './api';
+import HiveMap from './HiveMap';
 import SwipeButton from './SwipeButton';
-import { C, STATUS, ago, batteryIcon, fmtClock, fmtDate, rssiQuality, since, statusOf, theme } from './theme';
+import { C, STATUS, ago, batteryIcon, coordsOf, fmtClock, fmtDate, rssiQuality, statusOf, theme } from './theme';
 
 const POLL_MS = 5000;
 
@@ -32,10 +33,10 @@ function Pulse({ children, style }) {
   return <Animated.View style={[style, { opacity: v }]}>{children}</Animated.View>;
 }
 
-function Notice({ icon = 'alert-circle-outline', text, tone = 'alert', onRetry }) {
+function Notice({ icon = 'alert-circle-outline', text, tone = 'alert', onRetry, style }) {
   const fg = tone === 'alert' ? C.alert : C.muted;
   return (
-    <Surface style={[s.notice, { backgroundColor: tone === 'alert' ? C.alertBg : C.offBg }]} elevation={0}>
+    <Surface style={[s.notice, { backgroundColor: tone === 'alert' ? C.alertBg : C.offBg }, style]} elevation={0}>
       <Icon name={icon} size={22} color={fg} />
       <Text variant="bodyMedium" style={{ color: fg, flex: 1 }}>{text}</Text>
       {onRetry && <Button compact onPress={onRetry} textColor={fg}>Ponów</Button>}
@@ -91,56 +92,29 @@ function TopBar({ title, subtitle, onBack }) {
   );
 }
 
-// ---- taking care of an alarm -----------------------------------------------
+// ---- closing an alarm ------------------------------------------------------
 
-const claimLabel = (claim, me) => (claim.user === me.username ? 'Zajmujesz się tym' : `Zajmuje się: ${claim.user}`);
-
-/**
- * Who is taking care of an alarm. Nobody yet: swipe to take it, so the other caretakers
- * see someone is on it. Yours: release it. Someone else's: shown, and can be taken over.
- */
-function Claim({ hive, me, actions, onDark }) {
-  const [busy, setBusy] = useState(false);
+/** Swipe to close the alarm: it disappears for everyone until a new one starts. */
+function DismissAlarm({ hive, onDismiss, onDark }) {
   const [err, setErr] = useState(null);
-  const run = (fn) => async () => {
-    setBusy(true);
+  const dismiss = async () => {
     setErr(null);
-    try { await fn(hive.id); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { await onDismiss(hive.id); } catch (e) { setErr(e.message); }
   };
-  const fg = onDark ? '#fff' : C.ink;
   const sub = onDark ? 'rgba(255,255,255,0.85)' : C.muted;
-  const claim = hive.claim;
-  const mine = claim && claim.user === me.username;
   return (
     <View>
-      {claim ? (
-        <View style={s.claimRow}>
-          <View style={[s.claimIcon, { backgroundColor: onDark ? '#fff' : C.safe }]}>
-            <Icon name={mine ? 'hand-back-right' : 'account-check'} size={20} color={onDark ? C.safe : '#fff'} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text variant="titleSmall" style={{ color: fg }} numberOfLines={1}>{claimLabel(claim, me)}</Text>
-            <Text variant="bodySmall" style={{ color: sub }}>{since(claim.ts)}</Text>
-          </View>
-          <Button compact textColor={fg} loading={busy} disabled={busy} onPress={run(mine ? actions.release : actions.claim)} labelStyle={s.btnLabel}>
-            {mine ? 'Zwolnij' : 'Przejmij'}
-          </Button>
-        </View>
-      ) : (
-        <>
-          <SwipeButton
-            label="Przesuń, aby się tym zająć"
-            onSwipe={run(actions.claim)}
-            colors={onDark
-              ? { track: 'rgba(255,255,255,0.2)', knob: '#fff', icon: C.alert, text: '#fff' }
-              : { track: C.honeySoft, knob: C.honey, icon: C.ink, text: C.ink }}
-          />
-          <Text variant="bodySmall" style={{ color: sub, marginTop: 6, textAlign: 'center' }}>
-            Inni opiekunowie zobaczą, że się tym zajmujesz.
-          </Text>
-        </>
-      )}
-      {err && <Text variant="bodySmall" style={{ color: fg, marginTop: 6 }}>{err}</Text>}
+      <SwipeButton
+        label="Przesuń, aby zamknąć alarm"
+        onSwipe={dismiss}
+        colors={onDark
+          ? { track: 'rgba(255,255,255,0.2)', knob: '#fff', icon: C.alert, text: '#fff' }
+          : { track: C.honeySoft, knob: C.honey, icon: C.ink, text: C.ink }}
+      />
+      <Text variant="bodySmall" style={{ color: sub, marginTop: 6, textAlign: 'center' }}>
+        Alarm zniknie u wszystkich opiekunów.
+      </Text>
+      {err && <Text variant="bodySmall" style={{ color: onDark ? '#fff' : C.ink, marginTop: 6 }}>{err}</Text>}
     </View>
   );
 }
@@ -154,22 +128,21 @@ function Brand({ user, onLogout }) {
         <Icon name="beehive-outline" size={26} color={C.ink} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text variant="headlineSmall">VespaGuard</Text>
+        <Text variant="headlineSmall" numberOfLines={1}>VespaGuard</Text>
         <Text variant="bodySmall" style={s.muted}>Ochrona Twoich uli przed szerszeniami</Text>
       </View>
       {user && (
         <View style={s.userBox}>
-          <Icon name="account-circle-outline" size={18} color={C.muted} />
-          <Text variant="labelMedium" style={[s.muted, { maxWidth: 96 }]} numberOfLines={1}>{user.username}</Text>
           <IconButton icon="logout" size={20} iconColor={C.muted} onPress={onLogout} accessibilityLabel="Wyloguj" style={{ margin: 0 }} />
+          <Text variant="labelSmall" style={s.muted} numberOfLines={1}>{user.username}</Text>
         </View>
       )}
     </View>
   );
 }
 
-/** Alarm takes over the top of the screen, with "I'm on it" for every alarming hive. */
-function AlertHero({ alerts, me, actions, onOpen }) {
+/** Alarm takes over the top of the screen; swipe to close it. */
+function AlertHero({ alerts, onDismiss, onOpen }) {
   const single = alerts.length === 1;
   return (
     <View style={s.alertHero}>
@@ -190,7 +163,7 @@ function AlertHero({ alerts, me, actions, onOpen }) {
             {!single && <Button compact textColor="#fff" onPress={() => onOpen(h.id)} labelStyle={s.btnLabel}>Zobacz</Button>}
           </View>
           <View style={{ marginTop: 14 }}>
-            <Claim hive={h} me={me} actions={actions} onDark />
+            <DismissAlarm hive={h} onDismiss={onDismiss} onDark />
           </View>
         </View>
       ))}
@@ -235,7 +208,7 @@ function Summary({ hives }) {
   );
 }
 
-function HiveCard({ hive, me, onPress }) {
+function HiveCard({ hive, onPress }) {
   const status = statusOf(hive);
   const st = STATUS[status];
   const isAlert = status === 'alert';
@@ -253,17 +226,38 @@ function HiveCard({ hive, me, onPress }) {
             <Text variant="bodySmall" style={s.muted} numberOfLines={1}>
               {hive.id} · {seen ? `healthcheck ${seen}` : 'brak healthchecku'}
             </Text>
-            {hive.claim && (
-              <View style={s.claimTag}>
-                <Icon name="account-check" size={14} color={C.safe} />
-                <Text variant="labelMedium" style={{ color: C.safe }} numberOfLines={1}>{claimLabel(hive.claim, me)}</Text>
-              </View>
-            )}
           </View>
           <Icon name="chevron-right" size={22} color={C.muted} />
         </View>
       </TouchableRipple>
     </Surface>
+  );
+}
+
+/** Where the hives are. Hives without coordinates are named under the map. */
+function MapSection({ hives, onOpen }) {
+  const missing = hives.filter((h) => !coordsOf(h));
+  return (
+    <>
+      <Text variant="labelLarge" style={s.sectionLabel}>MAPA ULI</Text>
+      {missing.length === hives.length ? (
+        <Notice
+          tone="muted"
+          icon="map-marker-off-outline"
+          text="Żaden ul nie ma jeszcze współrzędnych. Uzupełnij je w szczegółach ula, a pojawi się tutaj."
+          style={{ marginTop: 0 }}
+        />
+      ) : (
+        <>
+          <HiveMap hives={hives} onOpen={onOpen} style={s.map} />
+          {missing.length > 0 && (
+            <Text variant="bodySmall" style={[s.muted, { marginTop: 8 }]}>
+              Bez współrzędnych: {missing.map((h) => h.name || h.id).join(', ')}
+            </Text>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
@@ -280,9 +274,10 @@ function Empty({ onAdd }) {
   );
 }
 
-function List({ hives, me, actions, error, refreshing, onRefresh, onOpen, onAdd, onLogout }) {
+function List({ hives, me, onDismiss, error, refreshing, onRefresh, onOpen, onAdd, onLogout }) {
   const insets = useSafeAreaInsets();
-  const alerts = (hives || []).filter((h) => h.alert);
+  // Only alarms nobody has taken yet get the banner; once someone is on it, it's gone.
+  const alerts = (hives || []).filter((h) => statusOf(h) === 'alert');
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -294,10 +289,11 @@ function List({ hives, me, actions, error, refreshing, onRefresh, onOpen, onAdd,
         {hives === null && !error && <ActivityIndicator color={C.honeyDark} style={{ marginTop: 48 }} />}
         {hives && hives.length > 0 && (
           <>
-            {alerts.length > 0 ? <AlertHero alerts={alerts} me={me} actions={actions} onOpen={onOpen} /> : <Summary hives={hives} />}
+            {alerts.length > 0 ? <AlertHero alerts={alerts} onDismiss={onDismiss} onOpen={onOpen} /> : <Summary hives={hives} />}
+            <MapSection hives={hives} onOpen={onOpen} />
             <Text variant="labelLarge" style={s.sectionLabel}>TWOJE ULE</Text>
             <View style={{ gap: 12 }}>
-              {hives.map((h) => <HiveCard key={h.id} hive={h} me={me} onPress={() => onOpen(h.id)} />)}
+              {hives.map((h) => <HiveCard key={h.id} hive={h} onPress={() => onOpen(h.id)} />)}
             </View>
           </>
         )}
@@ -381,11 +377,13 @@ function LogRow({ log, last }) {
   );
 }
 
-function Details({ hive, me, actions, onSave, onBack }) {
+function Details({ hive, onDismiss, onSave, onBack }) {
   const [f, setF] = useState(hive);
   const [logs, setLogs] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const set = (k) => (v) => setF({ ...f, [k]: v });
 
   const loadLogs = useCallback(() => {
@@ -402,6 +400,19 @@ function Details({ hive, me, actions, onSave, onBack }) {
     setBusy(true);
     setErr(null);
     try { await onSave(f); } catch (e) { setErr(e.message); setBusy(false); }
+  };
+
+  const clearLogs = async () => {
+    setClearing(true);
+    try {
+      await api.clearLogs(hive.id);
+      loadLogs();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setClearing(false);
+      setConfirmClear(false);
+    }
   };
 
   const status = statusOf(hive);
@@ -425,9 +436,9 @@ function Details({ hive, me, actions, onSave, onBack }) {
           </View>
         </View>
 
-        {isAlert && (
+        {hive.alert && (
           <Surface style={[s.panel, { marginTop: 12 }]} elevation={0}>
-            <Claim hive={hive} me={me} actions={actions} />
+            <DismissAlarm hive={hive} onDismiss={onDismiss} />
           </Surface>
         )}
 
@@ -450,7 +461,14 @@ function Details({ hive, me, actions, onSave, onBack }) {
         </Surface>
         <PrimaryButton onPress={submit} loading={busy} disabled={busy} style={{ marginTop: 16 }}>Zapisz zmiany</PrimaryButton>
 
-        <Text variant="labelLarge" style={[s.sectionLabel, { marginTop: 28 }]}>HISTORIA ZDARZEŃ</Text>
+        <View style={s.sectionRow}>
+          <Text variant="labelLarge" style={[s.sectionLabel, { marginTop: 0, marginBottom: 0 }]}>HISTORIA ZDARZEŃ</Text>
+          {logs && logs.length > 0 && (
+            <Button compact icon="delete-outline" textColor={C.muted} onPress={() => setConfirmClear(true)} labelStyle={s.btnLabel}>
+              Wyczyść historię
+            </Button>
+          )}
+        </View>
         {err && <Notice text={err} />}
         {logs === null && !err && <ActivityIndicator color={C.honeyDark} style={{ marginTop: 12 }} />}
         {logs && logs.length === 0 && <Notice tone="muted" icon="history" text="Brak zdarzeń z tego ula." />}
@@ -460,6 +478,22 @@ function Details({ hive, me, actions, onSave, onBack }) {
           </Surface>
         )}
       </ScrollView>
+
+      <Portal>
+        <Dialog visible={confirmClear} onDismiss={() => !clearing && setConfirmClear(false)} style={s.dialog}>
+          <Dialog.Title>Wyczyścić historię?</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium">
+              Zdarzenia tego ula zostaną usunięte dla wszystkich opiekunów. Tego nie da się cofnąć.
+              {hive.alert ? ' Trwający alarm zostanie zachowany.' : ''}
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setConfirmClear(false)} disabled={clearing} textColor={C.muted} labelStyle={s.btnLabel}>Anuluj</Button>
+            <Button onPress={clearLogs} loading={clearing} disabled={clearing} textColor={C.ink} labelStyle={s.btnLabel}>Wyczyść</Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </View>
   );
 }
@@ -562,10 +596,8 @@ function Main({ me, onLogout }) {
   }, [load]);
 
   const home = () => setScreen({ name: 'list' });
-  const actions = {
-    claim: async (id) => { await api.claim(id); await load(); },
-    release: async (id) => { await api.release(id); await load(); },
-  };
+  // Reload even on failure, so the screen always matches the server (e.g. the alarm already ended).
+  const dismiss = async (id) => { try { await api.dismiss(id); } finally { await load(); } };
 
   let body;
   if (screen.name === 'add') {
@@ -576,8 +608,7 @@ function Main({ me, onLogout }) {
       <Details
         key={hive.id}
         hive={hive}
-        me={me}
-        actions={actions}
+        onDismiss={dismiss}
         onBack={home}
         onSave={async (u) => { await api.updateHive(hive.id, u); await load(); home(); }}
       />
@@ -592,7 +623,7 @@ function Main({ me, onLogout }) {
       <List
         hives={hives}
         me={me}
-        actions={actions}
+        onDismiss={dismiss}
         error={error}
         refreshing={refreshing}
         onRefresh={refresh}
@@ -684,11 +715,9 @@ const s = StyleSheet.create({
   alertHive: { marginTop: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.25)' },
   alertHiveHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 
-  claimRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  claimIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  claimTag: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
 
-  userBox: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  // username under the logout button, cut short so the brand title never gets squeezed
+  userBox: { alignItems: 'center', maxWidth: 76 },
 
   card: { ...box, borderRadius: 20 },
   cardAlert: { backgroundColor: '#FFF5F6', borderColor: C.alertLine },
@@ -697,6 +726,9 @@ const s = StyleSheet.create({
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
 
   fab: { position: 'absolute', right: 20, borderRadius: 18 },
+
+  // zIndex 0 keeps the map's own layers under the floating button
+  map: { ...box, height: 240, borderRadius: 20, overflow: 'hidden', backgroundColor: C.offBg, zIndex: 0 },
 
   empty: { alignItems: 'center', paddingTop: 56, paddingHorizontal: 24 },
   emptyIcon: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.honeySoft, alignItems: 'center', justifyContent: 'center' },
@@ -718,6 +750,9 @@ const s = StyleSheet.create({
   statsPanel: { ...box, flexDirection: 'row', alignItems: 'center', borderRadius: 20, marginTop: 12, paddingVertical: 14 },
   stat: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
   statDivider: { width: 1, alignSelf: 'stretch', backgroundColor: C.line },
+
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 28, marginBottom: 6, minHeight: 36 },
+  dialog: { backgroundColor: C.surface, borderRadius: 20, width: '88%', maxWidth: 420, alignSelf: 'center', marginHorizontal: 0 },
 
   logPanel: { ...box, borderRadius: 20, overflow: 'hidden' },
   logRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },

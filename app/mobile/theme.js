@@ -74,7 +74,16 @@ export const STATUS = {
   offline: { label: 'Brak sygnału', icon: 'wifi-off', fg: C.off, bg: C.offBg },
 };
 
+// `alert` is already false once someone has swiped the alarm closed (the server does that).
 export const statusOf = (h) => (h.alert ? 'alert' : h.online ? 'safe' : 'offline');
+
+/** {lat, lng} as numbers, or null when the hive has no (valid) coordinates. Accepts "50,0647" too. */
+export function coordsOf(h) {
+  const num = (v) => (String(v ?? '').trim() === '' ? NaN : Number(String(v).trim().replace(',', '.')));
+  const lat = num(h.lat);
+  const lng = num(h.lng);
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
 
 // ---- formatting ------------------------------------------------------------
 
@@ -104,14 +113,6 @@ export function ago(iso) {
   const h = Math.floor(min / 60);
   if (h < 24) return `${h} godz. temu`;
   return `${fmtDate(iso)} ${fmtClock(iso)}`;
-}
-
-/** "od chwili" / "od 5 min" / "od 2 godz." */
-export function since(iso) {
-  const min = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60_000);
-  if (min < 1) return 'od chwili';
-  if (min < 60) return `od ${min} min`;
-  return `od ${Math.floor(min / 60)} godz.`;
 }
 
 export const batteryIcon = (pct) =>

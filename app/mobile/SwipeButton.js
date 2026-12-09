@@ -10,7 +10,7 @@ const WEB_KNOB = Platform.OS === 'web' ? { cursor: 'grab', touchAction: 'none', 
 
 /**
  * Slide to confirm: drag the knob all the way right to call `onSwipe` (async).
- * Deliberate on purpose, so nobody claims an alarm by brushing the screen.
+ * Deliberate on purpose, so nobody closes an alarm by brushing the screen.
  * colors = { track, knob, icon, text }
  */
 export default function SwipeButton({ label, onSwipe, colors }) {
